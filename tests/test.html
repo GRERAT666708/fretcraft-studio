@@ -34,6 +34,8 @@
     import { exportAsciiTab } from '../js/export/ascii-tab.js';
     import { exportMidiBytes } from '../js/export/midi-exporter.js';
     import { exportMusicXml } from '../js/export/musicxml-exporter.js';
+    import { FretboardView } from '../js/ui/fretboard-view.js';
+    import { PlaybackController } from '../js/audio/guitar-synth.js';
 
     const tests = [];
     const test = (name, fn) => tests.push({ name, fn });
@@ -195,6 +197,55 @@
       const filtered = await transcribeWithDSP(pre.samples, { minMidi: 55, maxMidi: 84 });
       assert(filtered.notes.length > 0, 'Expected notes above MIDI 55');
       assert(filtered.notes.every((n) => n.midi >= 55 && n.midi <= 84), 'Found note outside requested pitch range');
+    });
+
+    test('11. FretboardView renders 6-string neck, active notes, lookahead ghosts & Capo bar', () => {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      let pluckedMidi = null;
+      const fb = new FretboardView(host, { onFretPluck: (m) => { pluckedMidi = m; } });
+      const raw = [
+        { midi: 48, startTime: 0.2, endTime: 0.8, duration: 0.6, velocity: 0.85 },
+        { midi: 64, startTime: 0.2, endTime: 0.8, duration: 0.6, velocity: 0.8 },
+        { midi: 67, startTime: 0.7, endTime: 1.2, duration: 0.5, velocity: 0.8 },
+      ];
+      const q = quantizeToMeasures(raw, 2.0, { bpm: 120 });
+      detectChordsForMeasures(q.measures);
+      const { tiers } = generateThreeTierArrangements(q, { tuningId: 'standard', capo: 2 });
+      fb.setArrangement(tiers.master);
+
+      assert(host.querySelectorAll('[data-fb-string]').length === 6, 'Expected 6 guitar strings on fretboard');
+      assert(host.querySelector('.fb-capo-indicator'), 'Expected Capo visual indicator when capo=2');
+
+      const t0 = tiers.master.notes[0].startTime;
+      fb.updateAtTime(t0 + 0.02, true);
+      assert(host.querySelectorAll('.fb-active-note').length >= 1, 'Expected active note dot at note onset');
+      assert(host.querySelectorAll('.fb-next-ring').length >= 1, 'Expected lookahead ghost ring for next note');
+
+      // Test interactive click-to-pluck on 1st string 5th fret
+      const hitCell = host.querySelector('.fb-hit[data-s="0"][data-f="5"]');
+      assert(Boolean(hitCell), 'Missing interactive hit cell');
+      hitCell.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      assert(pluckedMidi === tiers.master.openMidis[0] + 5, `Unexpected plucked MIDI ${pluckedMidi}`);
+      document.body.removeChild(host);
+    });
+
+    test('12. PlaybackController supports volume & async play/pause lifecycle cleanly', async () => {
+      const pc = new PlaybackController();
+      pc.setVolume(0.65);
+      assert(Math.abs(pc.volume - 0.65) < 0.001, 'Volume setter failed');
+      pc.setSourceData({
+        notes: [{ midi: 60, startTime: 0, duration: 0.4, velocity: 0.8 }],
+        bpm: 120,
+        beatsPerMeasure: 4,
+        duration: 2.0,
+      });
+      await pc.play(0);
+      assert(pc.isPlaying === true, 'PlaybackController should be playing');
+      pc.pause();
+      assert(pc.isPlaying === false, 'PlaybackController should pause cleanly');
+      pc.stop();
+      assert(pc.currentTime === 0, 'Stop should reset time to 0');
     });
 
     // Execute all tests

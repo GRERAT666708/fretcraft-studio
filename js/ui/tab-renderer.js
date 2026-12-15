@@ -189,7 +189,7 @@ export class TabRenderer {
             const barreClass = n.isBarre ? ' is-barre' : '';
 
             svgParts.push(
-              `<g class="tab-note${barreClass}" data-note-id="${n.id}" data-time="${n.startTime}" data-midi="${n.midi}">
+              `<g class="tab-note${barreClass}" data-note-id="${n.id}" data-time="${n.startTime}" data-midi="${n.midi}" data-string="${n.string}" data-fret="${n.fret}">
                 <rect x="${nx - pillW / 2}" y="${ny - 7.5}" width="${pillW}" height="15" rx="4" class="tab-note-bg" />
                 <text x="${nx}" y="${ny + 4}" text-anchor="middle" class="tab-note-num">${label}</text>
                 ${techBadge}
@@ -219,10 +219,12 @@ export class TabRenderer {
       svgEl.querySelectorAll('.tab-note').forEach((el) => {
         const noteTime = parseFloat(el.dataset.time) || 0;
         const midi = Number(el.dataset.midi) || 60;
+        const strIdx = Number(el.dataset.string);
+        const fret = Number(el.dataset.fret);
         this.noteElements.push({ el, startTime: noteTime });
         el.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.onNoteClick(midi, noteTime);
+          this.onNoteClick(midi, noteTime, strIdx, fret);
         });
       });
 

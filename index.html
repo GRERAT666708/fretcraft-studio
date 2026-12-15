@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="./css/theme.css" />
   <link rel="stylesheet" href="./css/components.css" />
   <link rel="stylesheet" href="./css/tab-viewer.css" />
+  <link rel="stylesheet" href="./css/fretboard.css" />
   <link rel="stylesheet" href="./css/print.css" />
 </head>
 <body>
@@ -129,6 +130,7 @@
         </div>
         <div class="transport-group">
           <span class="ctrl-label" id="loopStatusLabel">提示：点击波形跳转，拖拽框选 A-B 区间可循环或「仅扒选区」</span>
+          <button type="button" class="btn btn-primary" id="quickPlayOrigBtn">▶ 试听原音</button>
           <button type="button" class="btn btn-primary" id="transcribeRangeBtn" disabled>仅扒当前选区</button>
           <button type="button" class="btn hidden" id="transcribeFullBtn">恢复扒取全曲</button>
           <button type="button" class="btn" id="clearLoopBtn" disabled>清除选区</button>
@@ -255,6 +257,9 @@
       </div>
       <div class="chord-strip" id="chordStrip"></div>
 
+      <!-- Live Interactive Guitar Fretboard Visualizer -->
+      <div id="fretboardContainer"></div>
+
       <!-- Interactive SVG 6-String TAB -->
       <div class="tab-canvas" id="tabCanvas"></div>
 
@@ -274,6 +279,38 @@
     <footer class="footer-note">
       FretCraft Studio · 100% 浏览器本地运算（Web Audio + 本地 Spotify Basic Pitch TF.js 模型），可直接静态托管于 GitHub Pages。
     </footer>
+  </div>
+
+  <!-- Sticky Bottom One-Click Audition Player Bar -->
+  <div class="sticky-player-bar hidden" id="stickyPlayerBar" role="region" aria-label="快捷一键试听播放条">
+    <div class="sticky-left">
+      <button type="button" class="btn btn-primary" id="stickyPlayBtn">▶ 一键试听</button>
+      <button type="button" class="btn" id="stickyStopBtn" title="停止并回到起点">■</button>
+      <div class="sticky-mini-pills" id="stickyModeGroup" title="切换试听音轨">
+        <button type="button" class="sticky-pill-btn is-active" data-sticky-mode="synth">合成吉他</button>
+        <button type="button" class="sticky-pill-btn" data-sticky-mode="original">原音</button>
+        <button type="button" class="sticky-pill-btn" data-sticky-mode="mix">混合</button>
+      </div>
+    </div>
+
+    <div class="sticky-center">
+      <div class="sticky-scrubber" id="stickyScrubber" title="点击跳转播放进度">
+        <div class="sticky-scrubber-fill" id="stickyScrubberFill"></div>
+      </div>
+      <span class="time-readout" id="stickyTimeReadout" style="min-width:96px; font-size:11.5px;">00:00 / 00:00</span>
+    </div>
+
+    <div class="sticky-right">
+      <div class="sticky-mini-pills" id="stickyTierGroup" title="试听时一键对比三档难度谱">
+        <button type="button" class="sticky-pill-btn" data-sticky-tier="beginner">入门</button>
+        <button type="button" class="sticky-pill-btn" data-sticky-tier="intermediate">中等</button>
+        <button type="button" class="sticky-pill-btn is-active" data-sticky-tier="master">大师</button>
+      </div>
+      <label class="sticky-vol" title="调节试听音量">
+        🔊
+        <input type="range" id="stickyVolume" min="0" max="100" value="90" />
+      </label>
+    </div>
   </div>
 
   <!-- Local Vendored TensorFlow.js (Zero External CDN Dependency) -->

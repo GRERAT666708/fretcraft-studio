@@ -139,6 +139,7 @@ export class PlaybackController {
     this.mode = 'synth'; // 'synth' | 'original' | 'mix'
     this.playbackRate = 1.0;
     this.metronome = false;
+    this.volume = 0.9;
 
     this.originalBuffer = null;
     this.videoEl = null;
@@ -160,18 +161,20 @@ export class PlaybackController {
     this._scheduledUntil = 0;
     this._lastBeatIdx = -1;
     this._origSource = null;
+    this._previewSource = null;
     this._activeSources = new Set();
 
     this.onTick = null;
     this.onStateChange = null;
+    this.onPreviewStateChange = null;
   }
 
-  _ensureContext() {
+  async _ensureContext() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.9;
+      this.masterGain.gain.value = this.volume;
       this.masterGain.connect(this.ctx.destination);
 
       this.synthBus = this.ctx.createGain();
@@ -193,7 +196,18 @@ export class PlaybackController {
       this._applyModeGains();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      try {
+        await this.ctx.resume();
+      } catch {
+        // Ignore autoplay rejection if triggered outside gesture
+      }
+    }
+  }
+
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, Number(vol)));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.015);
     }
   }
 
@@ -276,25 +290,60 @@ export class PlaybackController {
   }
 
   /**
-   * Preview a single guitar note immediately (e.g., when clicking a note on the TAB)
+   * Preview a single guitar note immediately (e.g., when clicking a note on the TAB or Fretboard)
    */
-  previewNote(midi, velocity = 0.8, duration = 0.9) {
-    this._ensureContext();
-    this._triggerGuitarNote(midi, this.ctx.currentTime + 0.01, duration, velocity, {});
+  async previewNote(midi, velocity = 0.85, duration = 1.0) {
+    await this._ensureContext();
+    this._triggerGuitarNote(midi, this.ctx.currentTime + 0.01, duration, velocity, {}, true);
   }
 
   /**
    * Preview a chord strum (array of midi pitches)
    */
-  previewChord(midis) {
-    this._ensureContext();
-    const now = this.ctx.currentTime + 0.02;
+  async previewChord(midis) {
+    await this._ensureContext();
+    const now = this.ctx.currentTime + 0.015;
     midis.forEach((m, idx) => {
-      this._triggerGuitarNote(m, now + idx * 0.028, 1.4, 0.72, {});
+      this._triggerGuitarNote(m, now + idx * 0.026, 1.45, 0.78, {}, true);
     });
   }
 
-  _triggerGuitarNote(midi, when, duration, velocity = 0.75, opts = {}) {
+  /**
+   * Play a standalone AudioBuffer preview (e.g., Demo card quick audition)
+   */
+  async previewAudioBuffer(audioBuffer, id = null) {
+    this.stopPreview();
+    this.pause();
+    await this._ensureContext();
+    const src = this.ctx.createBufferSource();
+    src.buffer = audioBuffer;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.95;
+    src.connect(gain);
+    gain.connect(this.masterGain);
+    this._previewSource = { src, gain, id };
+    src.onended = () => {
+      if (this._previewSource && this._previewSource.src === src) {
+        this._previewSource = null;
+        if (this.onPreviewStateChange) this.onPreviewStateChange(null);
+      }
+      gain.disconnect();
+    };
+    src.start(this.ctx.currentTime + 0.02);
+    if (this.onPreviewStateChange) this.onPreviewStateChange(id);
+  }
+
+  stopPreview() {
+    if (this._previewSource) {
+      const { src, gain } = this._previewSource;
+      this._previewSource = null;
+      try { src.stop(); } catch {}
+      try { src.disconnect(); gain.disconnect(); } catch {}
+      if (this.onPreviewStateChange) this.onPreviewStateChange(null);
+    }
+  }
+
+  _triggerGuitarNote(midi, when, duration, velocity = 0.75, opts = {}, bypassModeMute = false) {
     if (!this.ctx) return;
     const clampedMidi = Math.max(36, Math.min(92, Math.round(midi)));
     const buf = this._getNoteBuffer(clampedMidi);
@@ -302,7 +351,7 @@ export class PlaybackController {
     src.buffer = buf;
 
     const gain = this.ctx.createGain();
-    const amp = Math.max(0.12, Math.min(1.0, velocity)) * 0.38;
+    const amp = Math.max(0.14, Math.min(1.0, velocity)) * 0.44;
     const noteDur = Math.max(0.14, Math.min(buf.duration - 0.05, duration + 0.22));
     const endAt = when + noteDur;
 
@@ -321,7 +370,8 @@ export class PlaybackController {
     }
 
     src.connect(gain);
-    gain.connect(this.synthBus);
+    // Interactive preview clicks always sound even if playback mode is currently 'original'
+    gain.connect(bypassModeMute ? this.bodyFilter : this.synthBus);
     src.start(when);
     src.stop(endAt + 0.02);
 
@@ -353,8 +403,9 @@ export class PlaybackController {
     return Math.min(this.duration, this.playStartOffset + elapsed);
   }
 
-  play(fromTime = null) {
-    this._ensureContext();
+  async play(fromTime = null) {
+    this.stopPreview();
+    await this._ensureContext();
     if (this.isPlaying) this._stopSourcesOnly();
 
     let startPos = fromTime != null ? fromTime : this.currentTime;
@@ -366,9 +417,9 @@ export class PlaybackController {
 
     this.isPlaying = true;
     this.playStartOffset = startPos;
-    this.playStartCtxTime = this.ctx.currentTime + 0.03;
+    this.playStartCtxTime = this.ctx.currentTime + 0.04;
     this.currentTime = startPos;
-    this._scheduledUntil = startPos - 0.001;
+    this._scheduledUntil = startPos - 0.015;
     this._lastBeatIdx = Math.floor((startPos * this.bpm) / 60) - 1;
 
     // Start original audio stream

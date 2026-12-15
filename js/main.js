@@ -33,6 +33,7 @@ import { WaveformView } from './ui/waveform-view.js';
 import { renderChordStrip } from './ui/chord-diagram.js';
 import { TabRenderer } from './ui/tab-renderer.js';
 import { renderDifficultyDashboard } from './ui/difficulty-panel.js';
+import { FretboardView } from './ui/fretboard-view.js';
 
 import { exportAsciiTab } from './export/ascii-tab.js';
 import { exportMidiBlob } from './export/midi-exporter.js';
@@ -74,6 +75,9 @@ const state = {
 let playback;
 let waveformView;
 let tabRenderer;
+let fretboardView;
+const demoAudioCache = new Map();
+let activePreviewDemoId = null;
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
@@ -136,17 +140,52 @@ function renderDemoCards() {
   const container = $('demoButtonsContainer');
   container.innerHTML = DEMO_TRACKS.map(
     (d) => `
-    <button type="button" class="demo-card" data-demo-id="${d.id}">
-      <div>
-        <div class="demo-card-title">${d.title}</div>
-        <div class="demo-card-sub">${d.subtitle}</div>
-      </div>
-      <span class="tier-pill sm ${d.badgeClass}">${d.badge}</span>
-    </button>`
+    <div class="demo-card-wrap">
+      <button type="button" class="demo-card" data-demo-id="${d.id}">
+        <div>
+          <div class="demo-card-title">${d.title}</div>
+          <div class="demo-card-sub">${d.subtitle}</div>
+        </div>
+        <span class="tier-pill sm ${d.badgeClass}">${d.badge}</span>
+      </button>
+      <button type="button" class="demo-audition-btn" data-preview-demo="${d.id}" title="立即试听这段吉他原音">▶ 试听</button>
+    </div>`
   ).join('');
 
   container.querySelectorAll('.demo-card').forEach((btn) => {
     btn.addEventListener('click', () => handleDemoTrack(btn.dataset.demoId));
+  });
+
+  container.querySelectorAll('.demo-audition-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.previewDemo;
+      if (activePreviewDemoId === id) {
+        playback.stopPreview();
+        return;
+      }
+      btn.textContent = '...';
+      try {
+        let cached = demoAudioCache.get(id);
+        if (!cached) {
+          cached = await generateDemoAudioBuffer(id);
+          demoAudioCache.set(id, cached);
+        }
+        await playback.previewAudioBuffer(cached.audioBuffer, id);
+      } catch (err) {
+        console.error(err);
+        btn.textContent = '▶ 试听';
+      }
+    });
+  });
+}
+
+function updateDemoPreviewButtons(playingId) {
+  activePreviewDemoId = playingId;
+  document.querySelectorAll('.demo-audition-btn').forEach((btn) => {
+    const isPlaying = btn.dataset.previewDemo === playingId;
+    btn.classList.toggle('is-playing', isPlaying);
+    btn.textContent = isPlaying ? '■ 停止' : '▶ 试听';
   });
 }
 
@@ -200,9 +239,12 @@ function renderActiveTierView() {
   const arr = getActiveArrangement();
   if (!arr) return;
 
-  // Update segmented tier switcher UI
+  // Update segmented tier switcher UI (main + sticky player)
   $('tierSegmented').querySelectorAll('.tier-tab-btn').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.tier === state.activeTier);
+  });
+  $('stickyTierGroup').querySelectorAll('.sticky-pill-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.stickyTier === state.activeTier);
   });
 
   $('exportTierName').textContent = arr.meta.label;
@@ -236,6 +278,10 @@ function renderActiveTierView() {
     onChordClick: (midis) => playback.previewChord(midis),
   });
 
+  // Live Interactive Fretboard
+  fretboardView.setArrangement(arr);
+  fretboardView.updateAtTime(playback.getCurrentTime(), playback.isPlaying);
+
   // Interactive SVG TAB
   tabRenderer.render(arr);
   tabRenderer.updatePlayhead(playback.getCurrentTime(), playback.isPlaying);
@@ -255,7 +301,29 @@ function renderActiveTierView() {
 
 function updateTimeReadout(cur) {
   const total = state.audioBuffer ? state.audioBuffer.duration : 0;
-  $('timeReadout').textContent = `${formatTime(cur)} / ${formatTime(total)}`;
+  const text = `${formatTime(cur)} / ${formatTime(total)}`;
+  $('timeReadout').textContent = text;
+  $('stickyTimeReadout').textContent = text;
+  const pct = total > 0 ? Math.max(0, Math.min(100, (cur / total) * 100)) : 0;
+  $('stickyScrubberFill').style.width = `${pct.toFixed(2)}%`;
+}
+
+function syncPlayModeUI(mode) {
+  $('playModeSelect').value = mode;
+  playback.setMode(mode);
+  $('stickyModeGroup').querySelectorAll('.sticky-pill-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.stickyMode === mode);
+  });
+}
+
+function switchActiveTier(tierId) {
+  if (!state.arrangements || !state.arrangements[tierId]) return;
+  state.activeTier = tierId;
+  const wasPlaying = playback.isPlaying;
+  const curPos = playback.getCurrentTime();
+  if (wasPlaying) playback.pause();
+  renderActiveTierView();
+  if (wasPlaying) playback.play(curPos);
 }
 
 function getSensitivityConfig() {
@@ -440,8 +508,18 @@ function loadAudioIntoMediaDeck({ audioBuffer, title, isVideo = false, mediaUrl 
   }
 
   $('mediaPanel').classList.remove('hidden');
+  $('stickyPlayerBar').classList.remove('hidden');
+  document.body.classList.add('has-sticky-player');
   $('trackTitleHeading').textContent = `${isVideo ? '视频已分离音轨' : '已加载音频'}：${title}`;
   $('audioMetaInfo').textContent = `时长 ${formatTime(audioBuffer.duration)} · ${audioBuffer.sampleRate} Hz · ${audioBuffer.numberOfChannels === 2 ? '立体声' : '单声道'}`;
+
+  // Allow immediate original-audio audition even before transcription finishes
+  playback.setSourceData({
+    originalBuffer: audioBuffer,
+    videoEl: isVideo ? $('videoPreview') : null,
+    duration: audioBuffer.duration,
+  });
+  updateTimeReadout(0);
 
   const videoBox = $('videoPreviewBox');
   const videoEl = $('videoPreview');
@@ -499,7 +577,12 @@ async function handleDemoTrack(demoId) {
 
   try {
     setProgress(8, '正在生成内置演示吉他音频...');
-    const { audioBuffer, demo } = await generateDemoAudioBuffer(demoId);
+    let cached = demoAudioCache.get(demoId);
+    if (!cached) {
+      cached = await generateDemoAudioBuffer(demoId);
+      demoAudioCache.set(demoId, cached);
+    }
+    const { audioBuffer, demo } = cached;
     loadAudioIntoMediaDeck({
       audioBuffer,
       title: demo.title,
@@ -591,27 +674,54 @@ function bindEvents() {
     runTranscriptionPipeline({ range: null });
   });
 
-  // Tier switcher
+  // Tier switcher (main + sticky bottom bar)
   $('tierSegmented').querySelectorAll('.tier-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!state.arrangements) return;
-      state.activeTier = btn.dataset.tier;
-      const wasPlaying = playback.isPlaying;
-      const curPos = playback.getCurrentTime();
-      if (wasPlaying) playback.pause();
-      renderActiveTierView();
-      if (wasPlaying) playback.play(curPos);
-    });
+    btn.addEventListener('click', () => switchActiveTier(btn.dataset.tier));
+  });
+  $('stickyTierGroup').querySelectorAll('.sticky-pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchActiveTier(btn.dataset.stickyTier));
   });
 
-  // Playback controls
-  $('playPauseBtn').addEventListener('click', () => {
+  // Playback controls (main transport + sticky bottom bar + waveform quick audition)
+  const togglePlayPause = () => {
     if (playback.isPlaying) playback.pause();
     else playback.play();
-  });
+  };
+  $('playPauseBtn').addEventListener('click', togglePlayPause);
+  $('stickyPlayBtn').addEventListener('click', togglePlayPause);
   $('stopBtn').addEventListener('click', () => playback.stop());
+  $('stickyStopBtn').addEventListener('click', () => playback.stop());
 
-  $('playModeSelect').addEventListener('change', (e) => playback.setMode(e.target.value));
+  $('quickPlayOrigBtn').addEventListener('click', () => {
+    if (!state.audioBuffer) return;
+    if (playback.isPlaying && playback.mode === 'original') {
+      playback.pause();
+    } else {
+      syncPlayModeUI('original');
+      playback.play(state.selectionStart != null ? state.selectionStart : playback.getCurrentTime());
+    }
+  });
+
+  $('playModeSelect').addEventListener('change', (e) => syncPlayModeUI(e.target.value));
+  $('stickyModeGroup').querySelectorAll('.sticky-pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => syncPlayModeUI(btn.dataset.stickyMode));
+  });
+
+  $('stickyScrubber').addEventListener('click', (e) => {
+    if (!state.audioBuffer) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const t = frac * state.audioBuffer.duration;
+    playback.seek(t);
+    waveformView.setCurrentTime(t);
+    tabRenderer.updatePlayhead(t, playback.isPlaying);
+    fretboardView.updateAtTime(t, playback.isPlaying);
+    updateTimeReadout(t);
+  });
+
+  $('stickyVolume').addEventListener('input', (e) => {
+    playback.setVolume(Number(e.target.value) / 100);
+  });
   $('toneSelect').addEventListener('change', (e) => playback.setTone(e.target.value));
   $('speedSelect').addEventListener('change', (e) => playback.setPlaybackRate(parseFloat(e.target.value)));
   $('metronomeCheck').addEventListener('change', (e) => playback.setMetronome(e.target.checked));
@@ -730,16 +840,23 @@ function bootstrap() {
   playback.onTick = (t) => {
     waveformView.setCurrentTime(t);
     tabRenderer.updatePlayhead(t, playback.isPlaying);
+    fretboardView.updateAtTime(t, playback.isPlaying);
     updateTimeReadout(t);
   };
   playback.onStateChange = (playing) => {
     $('playPauseBtn').textContent = playing ? '❚❚ 暂停' : '▶ 试听播放';
+    $('stickyPlayBtn').textContent = playing ? '❚❚ 暂停试听' : '▶ 一键试听';
+    $('quickPlayOrigBtn').textContent = playing && playback.mode === 'original' ? '❚❚ 暂停原音' : '▶ 试听原音';
+  };
+  playback.onPreviewStateChange = (demoId) => {
+    updateDemoPreviewButtons(demoId);
   };
 
   waveformView = new WaveformView($('waveformCanvas'), {
     onSeek: (t) => {
       playback.seek(t);
       tabRenderer.updatePlayhead(t, playback.isPlaying);
+      fretboardView.updateAtTime(t, playback.isPlaying);
       updateTimeReadout(t);
     },
     onLoopChange: (start, end) => {
@@ -755,15 +872,25 @@ function bootstrap() {
     },
   });
 
+  fretboardView = new FretboardView($('fretboardContainer'), {
+    onFretPluck: (midi) => {
+      playback.previewNote(midi);
+    },
+  });
+
   tabRenderer = new TabRenderer($('tabCanvas'), {
     onSeekMeasure: (timeSec) => {
       playback.seek(timeSec);
       waveformView.setCurrentTime(timeSec);
       tabRenderer.updatePlayhead(timeSec, playback.isPlaying);
+      fretboardView.updateAtTime(timeSec, playback.isPlaying);
       updateTimeReadout(timeSec);
     },
-    onNoteClick: (midi, timeSec) => {
+    onNoteClick: (midi, timeSec, strIdx, fret) => {
       playback.previewNote(midi);
+      if (Number.isInteger(strIdx) && Number.isInteger(fret)) {
+        fretboardView.flashManualNote(strIdx, fret, midi);
+      }
       if (!playback.isPlaying) {
         playback.seek(timeSec);
         waveformView.setCurrentTime(timeSec);
