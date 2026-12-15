@@ -1,0 +1,131 @@
+/* ==========================================================================
+   Print / Save-as-PDF Stylesheet — High-Contrast White Paper Sheet Music
+   ========================================================================== */
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  .topbar,
+  #importPanel,
+  #mediaPanel,
+  .transport-bar,
+  .tier-switcher-bar,
+  .export-bar,
+  .capo-advice,
+  .hotspots-block,
+  .footer-note {
+    display: none !important;
+  }
+
+  .app-shell {
+    max-width: none;
+    padding: 0;
+    gap: 10px;
+  }
+
+  .panel {
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .print-header {
+    display: block !important;
+    border-bottom: 2px solid #111827;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+  }
+
+  .print-header h2 {
+    margin: 0 0 4px;
+    font-size: 18px;
+    color: #000;
+  }
+
+  .print-header p {
+    margin: 0;
+    font-size: 12px;
+    color: #374151;
+  }
+
+  .diff-summary-card,
+  .diff-axes-card {
+    background: #f9fafb !important;
+    border: 1px solid #d1d5db !important;
+    color: #111827 !important;
+  }
+
+  .chord-card {
+    background: #ffffff !important;
+    border: 1px solid #d1d5db !important;
+  }
+
+  .chord-svg-title,
+  .chord-svg-dot,
+  .chord-svg-barre {
+    fill: #111827 !important;
+  }
+
+  .chord-svg-nut,
+  .chord-svg-open {
+    stroke: #111827 !important;
+  }
+
+  .chord-svg-grid {
+    stroke: #9ca3af !important;
+  }
+
+  .tab-system-wrap {
+    background: #ffffff !important;
+    border: 1px solid #e5e7eb !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .tab-string-line {
+    stroke: #6b7280 !important;
+  }
+
+  .tab-barline,
+  .tab-barline-strong {
+    stroke: #111827 !important;
+  }
+
+  .tab-chord-sym,
+  .tab-clef-char,
+  .tab-tuning-lbl,
+  .tab-measure-num {
+    fill: #111827 !important;
+  }
+
+  .tab-note-bg {
+    fill: #ffffff !important;
+    stroke: none !important;
+  }
+
+  .tab-note-num {
+    fill: #000000 !important;
+  }
+
+  .tab-stem {
+    stroke: #374151 !important;
+  }
+
+  .tab-playhead {
+    display: none !important;
+  }
+}
+
+.print-header {
+  display: none;
+}

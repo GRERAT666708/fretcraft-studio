@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>FretCraft Studio — Automated Unit Test Suite</title>
+  <style>
+    body { font-family: ui-monospace, monospace; background: #0f172a; color: #e2e8f0; padding: 24px; line-height: 1.6; }
+    h1 { color: #fbbf24; margin-top: 0; }
+    .summary { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; font-weight: bold; font-size: 16px; }
+    .summary.pass { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; color: #86efac; }
+    .summary.fail { background: rgba(244, 63, 94, 0.2); border: 1px solid #f43f5e; color: #fda4af; }
+    .case { padding: 8px 12px; border-radius: 6px; margin-bottom: 6px; background: #1e293b; }
+    .case.pass { border-left: 4px solid #22c55e; }
+    .case.fail { border-left: 4px solid #f43f5e; color: #fda4af; }
+  </style>
+</head>
+<body>
+  <h1>FretCraft Studio — Automated Test Suite</h1>
+  <div id="summary" class="summary">Running tests...</div>
+  <div id="results"></div>
+
+  <script src="../vendor/tf.min.js"></script>
+  <script type="module">
+    import { resampleToMono, encodeWavBlob, sliceAudioBuffer } from '../js/audio/video-audio-extractor.js';
+    import { preprocessForTranscription } from '../js/audio/preprocessor.js';
+    import { generateDemoAudioBuffer } from '../js/audio/demo-generator.js';
+    import { loadBasicPitchModel, transcribeWithBasicPitch } from '../js/transcription/basic-pitch-engine.js';
+    import { transcribeWithDSP } from '../js/transcription/dsp-engine.js';
+    import { quantizeToMeasures } from '../js/transcription/beat-tracker.js';
+    import { identifyChordFromNotes, detectChordsForMeasures, transposeChordSymbol } from '../js/transcription/chord-detector.js';
+    import { optimizeFretboard } from '../js/guitar/fretboard-optimizer.js';
+    import { analyzeDifficulty, recommendBestCapo } from '../js/guitar/difficulty-analyzer.js';
+    import { generateThreeTierArrangements } from '../js/guitar/arranger.js';
+    import { exportAsciiTab } from '../js/export/ascii-tab.js';
+    import { exportMidiBytes } from '../js/export/midi-exporter.js';
+    import { exportMusicXml } from '../js/export/musicxml-exporter.js';
+
+    const tests = [];
+    const test = (name, fn) => tests.push({ name, fn });
+    const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'Assertion failed'); };
+
+    test('1. WAV encoder produces valid RIFF/WAVE PCM header and size', async () => {
+      const sr = 22050;
+      const samples = new Float32Array(sr);
+      for (let i = 0; i < sr; i++) samples[i] = Math.sin((2 * Math.PI * 440 * i) / sr) * 0.5;
+      const blob = encodeWavBlob({ samples, sampleRate: sr });
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      const riff = String.fromCharCode(...buf.slice(0, 4));
+      const wave = String.fromCharCode(...buf.slice(8, 12));
+      assert(riff === 'RIFF', `Expected RIFF, got ${riff}`);
+      assert(wave === 'WAVE', `Expected WAVE, got ${wave}`);
+      assert(buf.length === 44 + sr * 2, `Unexpected byte length ${buf.length}`);
+    });
+
+    test('2. Mono resampling converts 44100Hz to 22050Hz accurately', async () => {
+      const src = new Float32Array(44100);
+      for (let i = 0; i < src.length; i++) src[i] = Math.sin((2 * Math.PI * 220 * i) / 44100);
+      const resampled = await resampleToMono({ samples: src, sampleRate: 44100 }, 22050);
+      assert(Math.abs(resampled.length - 22050) <= 4, `Expected ~22050 samples, got ${resampled.length}`);
+    });
+
+    test('3. Chord detector identifies C, Am, G, F, D7 accurately', () => {
+      const c = identifyChordFromNotes([{ midi: 48 }, { midi: 52 }, { midi: 55 }, { midi: 60 }]);
+      const am = identifyChordFromNotes([{ midi: 45 }, { midi: 52 }, { midi: 57 }, { midi: 60 }, { midi: 64 }]);
+      const g = identifyChordFromNotes([{ midi: 43 }, { midi: 47 }, { midi: 50 }, { midi: 55 }, { midi: 59 }, { midi: 67 }]);
+      const f = identifyChordFromNotes([{ midi: 41 }, { midi: 48 }, { midi: 53 }, { midi: 57 }, { midi: 60 }]);
+      const d7 = identifyChordFromNotes([{ midi: 50 }, { midi: 57 }, { midi: 60 }, { midi: 66 }]);
+      assert(c.name === 'C', `Expected C, got ${c.name}`);
+      assert(am.name === 'Am', `Expected Am, got ${am.name}`);
+      assert(g.name === 'G', `Expected G, got ${g.name}`);
+      assert(f.name === 'F', `Expected F, got ${f.name}`);
+      assert(d7.name === 'D7', `Expected D7, got ${d7.name}`);
+      assert(transposeChordSymbol('F', -1) === 'E', 'Capo 1 transpose F -> E failed');
+    });
+
+    test('4. Viterbi fretboard optimizer enforces zero string collisions & Capo offset', () => {
+      const notes = [
+        { id: '1', midi: 48, startTime: 0, endTime: 0.5, duration: 0.5, totalStep: 0 },
+        { id: '2', midi: 52, startTime: 0, endTime: 0.5, duration: 0.5, totalStep: 0 },
+        { id: '3', midi: 55, startTime: 0, endTime: 0.5, duration: 0.5, totalStep: 0 },
+        { id: '4', midi: 60, startTime: 0, endTime: 0.5, duration: 0.5, totalStep: 0 },
+        { id: '5', midi: 64, startTime: 0, endTime: 0.5, duration: 0.5, totalStep: 0 },
+      ];
+      const res = optimizeFretboard(notes, { tuningId: 'standard', capo: 0, tier: 'master' });
+      assert(res.notes.length === 5, `Expected 5 fretted notes, got ${res.notes.length}`);
+      const strings = new Set(res.notes.map((n) => n.string));
+      assert(strings.size === 5, 'Duplicate string assigned in simultaneous slice');
+      assert(res.notes.every((n) => n.fret >= 0 && n.fret <= 22), 'Fret out of bounds');
+
+      // Check Capo 2 shifts frets down on playable notes
+      const resCapo = optimizeFretboard(notes, { tuningId: 'standard', capo: 2, tier: 'master' });
+      assert(resCapo.openMidis[5] === 42, 'Capo 2 low string should be F#2 (42)');
+    });
+
+    test('5. 3-tier arranger & difficulty analyzer satisfy Beginner <= Intermediate <= Master invariants', () => {
+      // Construct a demanding passage with barre chords, 16th-note high-fret runs & bends
+      const raw = [];
+      const beat = 60 / 138;
+      const s16 = beat / 4;
+      // F barre chord on beat 1
+      [41, 48, 53, 57, 60, 65].forEach((m) =>
+        raw.push({ midi: m, startTime: 0.1, endTime: 0.1 + beat, duration: beat, velocity: 0.9, maxBendSemitones: 0 })
+      );
+      // Fast high-fret 16th run (frets 10-17) with a bend
+      [72, 74, 76, 77, 79, 81, 79, 77, 76, 74, 72, 69].forEach((m, idx) =>
+        raw.push({
+          midi: m,
+          startTime: 0.1 + beat + idx * s16,
+          endTime: 0.1 + beat + (idx + 1.2) * s16,
+          duration: s16 * 1.2,
+          velocity: 0.85,
+          maxBendSemitones: idx === 5 ? 1.5 : 0,
+        })
+      );
+
+      const q = quantizeToMeasures(raw, 4, { bpm: 138, timeSignature: '4/4' });
+      detectChordsForMeasures(q.measures);
+      const { tiers } = generateThreeTierArrangements(q, { tuningId: 'standard', capo: 0 });
+
+      const begScore = tiers.beginner.difficulty.overallScore;
+      const midScore = tiers.intermediate.difficulty.overallScore;
+      const masScore = tiers.master.difficulty.overallScore;
+
+      assert(begScore <= midScore, `Expected beginner (${begScore}) <= intermediate (${midScore})`);
+      assert(midScore <= masScore, `Expected intermediate (${midScore}) <= master (${masScore})`);
+      assert(tiers.beginner.difficulty.stats.maxFret <= 5, `Beginner maxFret too high: ${tiers.beginner.difficulty.stats.maxFret}`);
+      assert(tiers.beginner.notes.length < tiers.master.notes.length, 'Beginner should simplify note density');
+
+      const advice = recommendBestCapo(['F', 'Bm', 'C', 'Am']);
+      assert(advice && advice.recommendedCapo > 0, 'Smart Capo should recommend a non-zero capo for F/Bm');
+    });
+
+    test('6. ASCII TAB, MIDI, and MusicXML exporters produce valid structured outputs', () => {
+      const raw = [
+        { midi: 48, startTime: 0, endTime: 0.5, duration: 0.5, velocity: 0.85 },
+        { midi: 55, startTime: 0.5, endTime: 1.0, duration: 0.5, velocity: 0.8 },
+        { midi: 60, startTime: 1.0, endTime: 1.5, duration: 0.5, velocity: 0.8 },
+        { midi: 64, startTime: 1.5, endTime: 2.0, duration: 0.5, velocity: 0.85 },
+      ];
+      const q = quantizeToMeasures(raw, 2.5, { bpm: 120, timeSignature: '4/4' });
+      detectChordsForMeasures(q.measures);
+      const { tiers } = generateThreeTierArrangements(q, { tuningId: 'standard', capo: 0 });
+      const arr = tiers.master;
+
+      const ascii = exportAsciiTab(arr, { title: 'UnitTest' });
+      assert(ascii.includes('e |') && ascii.includes('E |'), 'ASCII TAB missing 6-string lines');
+
+      const midi = exportMidiBytes(arr, { title: 'UnitTest' });
+      const mthd = String.fromCharCode(...midi.slice(0, 4));
+      assert(mthd === 'MThd' && midi.length > 40, `Invalid MIDI header: ${mthd}`);
+
+      const xml = exportMusicXml(arr, { title: 'UnitTest' });
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      assert(!doc.querySelector('parsererror'), 'MusicXML has XML parse error');
+      assert(doc.querySelectorAll('fret').length >= 4, 'MusicXML missing <fret> tags');
+      assert(doc.querySelectorAll('string').length >= 4, 'MusicXML missing <string> tags');
+    });
+
+    test('7. Local Basic Pitch TF.js model loads and transcribes generated folk guitar demo', async () => {
+      const model = await loadBasicPitchModel('../models/basic-pitch/model.json');
+      assert(Boolean(model), 'Basic Pitch model failed to load');
+      const { audioBuffer } = await generateDemoAudioBuffer('folk-beginner');
+      const pre = await preprocessForTranscription(audioBuffer, { bandpass: true, vocalRemoval: false, hpss: false });
+      const res = await transcribeWithBasicPitch(pre.samples, { modelUrl: '../models/basic-pitch/model.json' });
+      assert(res.engine === 'basic-pitch', 'Wrong engine');
+      assert(res.notes.length >= 12, `Expected >= 12 transcribed notes from demo, got ${res.notes.length}`);
+    });
+
+    test('8. Pure-JS DSP fallback engine transcribes demo audio without TF.js', async () => {
+      const { audioBuffer } = await generateDemoAudioBuffer('folk-beginner');
+      const pre = await preprocessForTranscription(audioBuffer, { bandpass: true });
+      const res = await transcribeWithDSP(pre.samples);
+      assert(res.engine === 'dsp', 'Wrong DSP engine tag');
+      assert(res.notes.length >= 8, `Expected >= 8 DSP notes, got ${res.notes.length}`);
+    });
+
+    test('9. sliceAudioBuffer extracts exact sub-range & quantizeToMeasures preserves timeline alignment', async () => {
+      const { audioBuffer } = await generateDemoAudioBuffer('folk-beginner');
+      const sub = sliceAudioBuffer(audioBuffer, 2.0, 5.0);
+      assert(Math.abs(sub.duration - 3.0) < 0.05, `Expected ~3.0s slice, got ${sub.duration}`);
+      const notes = [
+        { midi: 48, startTime: 2.1, endTime: 2.6, duration: 0.5, velocity: 0.8 },
+        { midi: 55, startTime: 2.6, endTime: 3.1, duration: 0.5, velocity: 0.8 },
+        { midi: 60, startTime: 3.1, endTime: 3.6, duration: 0.5, velocity: 0.8 },
+      ];
+      const q = quantizeToMeasures(notes, audioBuffer.duration, { bpm: 120, clipStartSec: 2.0, clipEndSec: 5.0 });
+      assert(q.measures[0].index === 0, 'Clipped measure should start at index 0');
+      assert(q.measures[0].startTime >= 2.0 && q.measures[0].startTime < 2.3, `Expected measure 0 anchored near 2.0s, got ${q.measures[0].startTime}`);
+      assert(q.notes[0].startTime >= 2.0, 'Quantized note timestamp should stay aligned to original timeline');
+    });
+
+    test('10. Pitch-range filter strips low bass notes below minMidi', async () => {
+      const { audioBuffer } = await generateDemoAudioBuffer('folk-beginner');
+      const pre = await preprocessForTranscription(audioBuffer, { bandpass: true });
+      const filtered = await transcribeWithDSP(pre.samples, { minMidi: 55, maxMidi: 84 });
+      assert(filtered.notes.length > 0, 'Expected notes above MIDI 55');
+      assert(filtered.notes.every((n) => n.midi >= 55 && n.midi <= 84), 'Found note outside requested pitch range');
+    });
+
+    // Execute all tests
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    let passed = 0;
+    let failed = 0;
+
+    for (const t of tests) {
+      const div = document.createElement('div');
+      div.className = 'case';
+      const t0 = performance.now();
+      try {
+        await t.fn();
+        const ms = Math.round(performance.now() - t0);
+        div.classList.add('pass');
+        div.textContent = `PASS (${ms}ms) — ${t.name}`;
+        passed++;
+      } catch (err) {
+        div.classList.add('fail');
+        div.textContent = `FAIL — ${t.name}: ${err.message}`;
+        console.error(t.name, err);
+        failed++;
+      }
+      resultsEl.appendChild(div);
+    }
+
+    summaryEl.className = `summary ${failed === 0 ? 'pass' : 'fail'}`;
+    summaryEl.textContent = `Completed ${tests.length} tests: ${passed} passed, ${failed} failed.`;
+    window.__TEST_SUMMARY__ = { total: tests.length, passed, failed };
+  </script>
+</body>
+</html>

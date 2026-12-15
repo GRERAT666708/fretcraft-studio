@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="FretCraft Studio — 纯前端吉他视频智能扒谱与难度分级工具，浏览器本地自动分离视频音频、AI 复音转谱并生成入门/中等/大师三档可演奏吉他谱。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f59e0b'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='36' font-weight='800' fill='%230b0e14' font-family='sans-serif'%3E%E2%99%AF%3C/text%3E%3C/svg%3E" />
+  <title>FretCraft Studio — 吉他视频智能扒谱与难度分级工作台</title>
+  <link rel="stylesheet" href="./css/theme.css" />
+  <link rel="stylesheet" href="./css/components.css" />
+  <link rel="stylesheet" href="./css/tab-viewer.css" />
+  <link rel="stylesheet" href="./css/print.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">♯</div>
+        <div>
+          <h1 class="brand-title">FretCraft Studio <span class="tier-pill sm intermediate">纯前端静态版</span></h1>
+          <p class="brand-sub">视频自动分离音频 · 本地 Basic Pitch AI 复音扒谱 · 入门 / 中等 / 大师三档难度分级</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="engine-pill" id="engineStatusPill">
+          <span class="engine-dot" id="engineDot"></span>
+          <span id="engineStatusText">正在初始化本地 AI 模型...</span>
+        </div>
+        <button type="button" class="btn" id="printTopBtn" disabled>打印 / 存为 PDF</button>
+      </div>
+    </header>
+
+    <!-- Error Banner -->
+    <div class="error-banner hidden" id="errorBanner" role="alert"></div>
+
+    <!-- Import & Preprocessing Panel -->
+    <section class="panel" id="importPanel">
+      <div class="studio-top-grid">
+        <div>
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="上传视频或音频文件">
+            <input type="file" id="fileInput" class="hidden" accept="video/*,audio/*,.mp4,.webm,.mov,.m4v,.mp3,.wav,.m4a,.ogg,.flac" />
+            <div class="dropzone-icon">🎸</div>
+            <div class="dropzone-title">拖拽视频 / 音频到此处，或点击选择文件</div>
+            <div class="dropzone-hint">
+              自动从 MP4 / WebM / MOV 视频中提取音轨（同时支持 MP3 / WAV / M4A），全程在浏览器本地运算，文件绝不上传服务器。
+              纯吉他演奏精度最高；完整 MV 建议开启下方「完整乐队 / MV」预处理。
+            </div>
+          </div>
+        </div>
+
+        <div class="demo-box">
+          <div class="demo-heading">还没有现成视频？一键试听并体验完整扒谱与难度分级：</div>
+          <div id="demoButtonsContainer"></div>
+        </div>
+      </div>
+
+      <!-- Preprocessing & Engine Settings -->
+      <div class="preprocess-bar">
+        <div class="preset-group" id="presetGroup">
+          <span class="ctrl-label">音频场景：</span>
+          <button type="button" class="preset-btn is-active" data-preset="solo">纯吉他 / 指弹</button>
+          <button type="button" class="preset-btn" data-preset="vocal">弹唱（抑人声）</button>
+          <button type="button" class="preset-btn" data-preset="band">完整乐队 / MV</button>
+        </div>
+
+        <div class="toggle-checks">
+          <label><input type="checkbox" id="optBandpass" checked /> 吉他带通滤波</label>
+          <label><input type="checkbox" id="optVocal" /> 立体声去人声</label>
+          <label><input type="checkbox" id="optHpss" /> HPSS 抑鼓声</label>
+          <label class="ctrl-label">
+            引擎：
+            <select id="engineSelect" class="select-ctrl">
+              <option value="basic-pitch" selected>Basic Pitch AI（高精度复音）</option>
+              <option value="dsp">纯 DSP 引擎（极速兜底）</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-primary" id="reanalyzeBtn" disabled>重新扒谱</button>
+        </div>
+      </div>
+
+      <!-- Fine-Tuning Sensitivity & Pitch-Range Bar -->
+      <div class="tuning-filter-bar">
+        <label class="range-ctrl-wrap" title="向左更保守纯净（减少杂音误检），向右更灵敏（捕捉轻拨泛音与装饰音）">
+          <span class="ctrl-label">起音灵敏度：</span>
+          <input type="range" id="sensitivityRange" min="10" max="95" value="55" />
+          <span class="range-val" id="sensitivityLabel">标准 (55)</span>
+        </label>
+
+        <label class="ctrl-label" title="过滤掉贝斯极低音或高音人声干扰">
+          音域过滤：
+          <select id="pitchRangeSelect" class="select-ctrl">
+            <option value="full" selected>完整吉他 (E2–E6)</option>
+            <option value="noBass">滤除低音贝斯 (A2–E6)</option>
+            <option value="midHigh">中高音独奏/旋律 (D3–E6)</option>
+            <option value="chords">常规和弦伴奏区 (E2–C5)</option>
+          </select>
+        </label>
+
+        <label class="ctrl-label" title="过滤极短的拨片/鼓点瞬态噪声">
+          最短音符去噪：
+          <select id="minNoteSelect" class="select-ctrl">
+            <option value="4">极细 (45ms · 保留快速十六分)</option>
+            <option value="5" selected>标准 (60ms · 推荐)</option>
+            <option value="8">纯净 (95ms · 过滤杂音)</option>
+            <option value="12">仅长音 (140ms · 慢歌/扫弦)</option>
+          </select>
+        </label>
+      </div>
+
+      <!-- Progress Bar -->
+      <div class="progress-wrap hidden" id="progressWrap">
+        <div class="progress-head">
+          <span id="progressStage">准备就绪</span>
+          <span id="progressPct" style="font-family: var(--font-mono)">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Extracted Audio Waveform & Video Preview -->
+    <section class="panel hidden" id="mediaPanel">
+      <div class="panel-header">
+        <div class="transport-group">
+          <h2 class="panel-title" id="trackTitleHeading">已分离音频轨道</h2>
+          <span class="tier-pill sm intermediate" id="clipScopeBadge">全曲</span>
+        </div>
+        <div class="transport-group">
+          <span class="ctrl-label" id="loopStatusLabel">提示：点击波形跳转，拖拽框选 A-B 区间可循环或「仅扒选区」</span>
+          <button type="button" class="btn btn-primary" id="transcribeRangeBtn" disabled>仅扒当前选区</button>
+          <button type="button" class="btn hidden" id="transcribeFullBtn">恢复扒取全曲</button>
+          <button type="button" class="btn" id="clearLoopBtn" disabled>清除选区</button>
+          <button type="button" class="btn" id="downloadWavTopBtn">下载分离音频 (.wav)</button>
+        </div>
+      </div>
+      <div class="media-deck">
+        <div class="video-preview-box hidden" id="videoPreviewBox">
+          <video id="videoPreview" playsinline muted></video>
+        </div>
+        <div class="waveform-box">
+          <div class="waveform-meta">
+            <span id="audioMetaInfo">--</span>
+            <span id="preprocessMetaInfo">--</span>
+          </div>
+          <canvas id="waveformCanvas" class="waveform-canvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Results Workbench (Difficulty + Tier Switcher + Interactive TAB) -->
+    <section class="panel hidden" id="workbenchPanel">
+      <!-- Print-only Header -->
+      <div class="print-header" id="printHeader">
+        <h2 id="printTitle">FretCraft Studio Guitar Tab</h2>
+        <p id="printMeta">--</p>
+      </div>
+
+      <!-- Tier Switcher Bar -->
+      <div class="tier-switcher-bar">
+        <div>
+          <h2 class="panel-title">难度分级与改编版本</h2>
+        </div>
+        <div class="tier-segmented" id="tierSegmented" role="tablist" aria-label="吉他谱难度版本切换">
+          <button type="button" class="tier-tab-btn" data-tier="beginner" role="tab">
+            <span>入门版</span>
+            <small>开放把位 · 易上手</small>
+          </button>
+          <button type="button" class="tier-tab-btn" data-tier="intermediate" role="tab">
+            <span>中等版</span>
+            <small>标准弹唱 / 指弹</small>
+          </button>
+          <button type="button" class="tier-tab-btn is-active" data-tier="master" role="tab">
+            <span>大师版</span>
+            <small>完整还原原曲</small>
+          </button>
+        </div>
+      </div>
+
+      <!-- 5-Axis Difficulty Dashboard -->
+      <div id="difficultyDashboard"></div>
+
+      <!-- Transport & Guitar Neck Controls -->
+      <div class="transport-bar" style="margin-top: 14px">
+        <div class="transport-group">
+          <button type="button" class="btn btn-primary" id="playPauseBtn">▶ 试听播放</button>
+          <button type="button" class="btn" id="stopBtn">■ 停止</button>
+          <span class="time-readout" id="timeReadout">00:00 / 00:00</span>
+          <select id="playModeSelect" class="select-ctrl" title="试听音轨模式">
+            <option value="synth" selected>合成吉他（听当前难度谱）</option>
+            <option value="original">原分离音频</option>
+            <option value="mix">原音 + 合成吉他叠加对比</option>
+          </select>
+          <select id="toneSelect" class="select-ctrl" title="吉他音色">
+            <option value="acoustic" selected>原声木吉他</option>
+            <option value="nylon">古典尼龙弦</option>
+            <option value="electric">清音电吉他</option>
+          </select>
+          <select id="speedSelect" class="select-ctrl" title="播放速度">
+            <option value="0.5">0.5x 慢练</option>
+            <option value="0.75">0.75x 练习</option>
+            <option value="1" selected>1.0x 原速</option>
+            <option value="1.25">1.25x 加速</option>
+          </select>
+          <label class="ctrl-label"><input type="checkbox" id="metronomeCheck" /> 节拍器</label>
+        </div>
+
+        <div class="transport-group">
+          <label class="ctrl-label">
+            调弦：
+            <select id="tuningSelect" class="select-ctrl">
+              <option value="standard" selected>标准 (EADGBE)</option>
+              <option value="dropD">Drop D</option>
+              <option value="halfStepDown">降半音 (Eb)</option>
+              <option value="dadgad">DADGAD</option>
+              <option value="openG">Open G</option>
+            </select>
+          </label>
+          <label class="ctrl-label">
+            变调夹：
+            <select id="capoSelect" class="select-ctrl">
+              <option value="0" selected>无 (Capo 0)</option>
+              <option value="1">Capo 1</option>
+              <option value="2">Capo 2</option>
+              <option value="3">Capo 3</option>
+              <option value="4">Capo 4</option>
+              <option value="5">Capo 5</option>
+              <option value="6">Capo 6</option>
+              <option value="7">Capo 7</option>
+            </select>
+          </label>
+          <label class="ctrl-label">
+            BPM：
+            <input type="number" id="bpmInput" class="num-ctrl" min="40" max="240" value="108" />
+          </label>
+          <select id="timeSigSelect" class="select-ctrl" title="拍号">
+            <option value="4/4" selected>4/4 拍</option>
+            <option value="3/4">3/4 拍</option>
+            <option value="6/8">6/8 拍</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Chord Diagrams Strip -->
+      <div class="panel-header" style="margin-bottom: 6px">
+        <h3 class="panel-title" style="font-size: 13.5px; color: var(--text-secondary)">和弦指法一览（点击试听和弦）</h3>
+        <div class="tab-legend">
+          <span>图例：<code>h</code> 击弦</span>
+          <span><code>p</code> 勾弦</span>
+          <span><code>s</code> 滑音</span>
+          <span><code>b</code> 推弦</span>
+          <span>红框品位 = 横按</span>
+        </div>
+      </div>
+      <div class="chord-strip" id="chordStrip"></div>
+
+      <!-- Interactive SVG 6-String TAB -->
+      <div class="tab-canvas" id="tabCanvas"></div>
+
+      <!-- Export Toolbar -->
+      <div class="export-bar">
+        <span class="ctrl-label">导出当前难度版本（<strong id="exportTierName">大师版</strong>）：</span>
+        <div class="export-actions">
+          <button type="button" class="btn" id="exportWavBtn">分离音频 (.wav)</button>
+          <button type="button" class="btn" id="exportAsciiBtn">ASCII 六线谱 (.txt)</button>
+          <button type="button" class="btn" id="exportMidiBtn">MIDI 音轨 (.mid)</button>
+          <button type="button" class="btn" id="exportXmlBtn">MusicXML / Guitar Pro (.musicxml)</button>
+          <button type="button" class="btn btn-primary" id="exportPrintBtn">打印 / 另存为 PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer-note">
+      FretCraft Studio · 100% 浏览器本地运算（Web Audio + 本地 Spotify Basic Pitch TF.js 模型），可直接静态托管于 GitHub Pages。
+    </footer>
+  </div>
+
+  <!-- Local Vendored TensorFlow.js (Zero External CDN Dependency) -->
+  <script src="./vendor/tf.min.js"></script>
+  <!-- Main Application ES Module -->
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

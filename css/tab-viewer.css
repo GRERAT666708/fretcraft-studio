@@ -1,0 +1,190 @@
+/* ==========================================================================
+   Interactive SVG 6-String Tablature Canvas
+   ========================================================================== */
+
+.tab-canvas {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 4px;
+}
+
+.tab-empty-state {
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.tab-system-wrap {
+  background: #0e131d;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 8px 6px;
+  overflow-x: auto;
+}
+
+.tab-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+
+.tab-string-line {
+  stroke: rgba(148, 163, 184, 0.32);
+  stroke-width: 1.1;
+}
+
+.tab-barline {
+  stroke: rgba(148, 163, 184, 0.48);
+  stroke-width: 1.25;
+}
+
+.tab-barline-strong {
+  stroke: rgba(226, 232, 240, 0.8);
+  stroke-width: 2.2;
+}
+
+.tab-tuning-lbl {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tab-clef-char {
+  fill: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+  opacity: 0.85;
+}
+
+.tab-measure-hit {
+  fill: transparent;
+  cursor: pointer;
+  transition: fill 0.12s ease;
+}
+
+.tab-measure-hit:hover {
+  fill: rgba(245, 158, 11, 0.05);
+}
+
+.tab-measure-num {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.tab-chord-sym {
+  fill: var(--accent-bright);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.tab-diff-badge rect {
+  stroke-width: 0.8;
+}
+
+.tab-diff-badge text {
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.tab-diff-badge.beginner rect {
+  fill: rgba(34, 197, 94, 0.16);
+  stroke: rgba(34, 197, 94, 0.55);
+}
+.tab-diff-badge.beginner text {
+  fill: #4ade80;
+}
+
+.tab-diff-badge.intermediate rect {
+  fill: rgba(245, 158, 11, 0.16);
+  stroke: rgba(245, 158, 11, 0.55);
+}
+.tab-diff-badge.intermediate text {
+  fill: #fbbf24;
+}
+
+.tab-diff-badge.master rect {
+  fill: rgba(244, 63, 94, 0.18);
+  stroke: rgba(244, 63, 94, 0.55);
+}
+.tab-diff-badge.master text {
+  fill: #fb7185;
+}
+
+.tab-stem {
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 1.2;
+}
+
+.tab-note {
+  cursor: pointer;
+}
+
+.tab-note-bg {
+  fill: #182235;
+  stroke: rgba(148, 163, 184, 0.25);
+  stroke-width: 0.8;
+  transition: all 0.1s ease;
+}
+
+.tab-note-num {
+  fill: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.tab-note.is-barre .tab-note-bg {
+  fill: #2c1c28;
+  stroke: rgba(244, 63, 94, 0.65);
+}
+
+.tab-note:hover .tab-note-bg {
+  fill: #2b3a55;
+  stroke: var(--accent);
+}
+
+.tab-note.is-active .tab-note-bg {
+  fill: var(--accent);
+  stroke: #fef3c7;
+}
+
+.tab-note.is-active .tab-note-num {
+  fill: #0b0e14;
+}
+
+.tab-tech-lbl {
+  fill: #38bdf8;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.tab-playhead {
+  stroke: var(--accent-bright);
+  stroke-width: 2;
+  pointer-events: none;
+  filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.8));
+}
+
+.tab-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.tab-legend code {
+  color: #38bdf8;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}

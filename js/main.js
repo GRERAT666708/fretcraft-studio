@@ -1,0 +1,781 @@
+/**
+ * FretCraft Studio — Main Application Controller
+ * Coordinates video/audio extraction, DSP preprocessing, local Basic Pitch / DSP transcription,
+ * rhythm & chord analysis, 3-tier arrangement generation, playback, and multi-format export.
+ */
+
+import {
+  extractAudioFromFile,
+  encodeWavBlob,
+  computeWaveformPeaks,
+  sliceAudioBuffer,
+} from './audio/video-audio-extractor.js';
+import {
+  PREPROCESS_PRESETS,
+  preprocessForTranscription,
+} from './audio/preprocessor.js';
+import { PlaybackController } from './audio/guitar-synth.js';
+import { DEMO_TRACKS, generateDemoAudioBuffer } from './audio/demo-generator.js';
+
+import {
+  isBasicPitchRuntimeAvailable,
+  loadBasicPitchModel,
+  transcribeWithBasicPitch,
+} from './transcription/basic-pitch-engine.js';
+import { transcribeWithDSP } from './transcription/dsp-engine.js';
+import { quantizeToMeasures } from './transcription/beat-tracker.js';
+import { detectChordsForMeasures } from './transcription/chord-detector.js';
+
+import { getTuning } from './guitar/tunings.js';
+import { generateThreeTierArrangements } from './guitar/arranger.js';
+
+import { WaveformView } from './ui/waveform-view.js';
+import { renderChordStrip } from './ui/chord-diagram.js';
+import { TabRenderer } from './ui/tab-renderer.js';
+import { renderDifficultyDashboard } from './ui/difficulty-panel.js';
+
+import { exportAsciiTab } from './export/ascii-tab.js';
+import { exportMidiBlob } from './export/midi-exporter.js';
+import { exportMusicXml } from './export/musicxml-exporter.js';
+
+const $ = (id) => document.getElementById(id);
+
+const PITCH_RANGE_PRESETS = {
+  full: { minMidi: 38, maxMidi: 88, label: 'E2–E6' },
+  noBass: { minMidi: 45, maxMidi: 88, label: 'A2–E6' },
+  midHigh: { minMidi: 50, maxMidi: 88, label: 'D3–E6' },
+  chords: { minMidi: 38, maxMidi: 72, label: 'E2–C5' },
+};
+
+const state = {
+  title: '',
+  audioBuffer: null,
+  wavBlob: null,
+  isVideo: false,
+  mediaUrl: null,
+  rawNotes: [],
+  usedEngine: 'basic-pitch',
+  quantized: null,
+  arrangements: null,
+  originalDifficulty: null,
+  activeTier: 'master',
+  tuningId: 'standard',
+  capo: 0,
+  bpmOverride: null,
+  timeSignature: '4/4',
+  preset: 'solo',
+  // Waveform selection & trimmed transcription range
+  selectionStart: null,
+  selectionEnd: null,
+  transcribedRange: null, // null = full track, or { startSec, endSec }
+  isBusy: false,
+};
+
+let playback;
+let waveformView;
+let tabRenderer;
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function showError(msg) {
+  const el = $('errorBanner');
+  if (!msg) {
+    el.classList.add('hidden');
+    el.textContent = '';
+  } else {
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+}
+
+function setProgress(pct, stage, visible = true) {
+  const wrap = $('progressWrap');
+  if (!visible) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  wrap.classList.remove('hidden');
+  $('progressStage').textContent = stage;
+  $('progressPct').textContent = `${Math.round(pct)}%`;
+  $('progressFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+}
+
+function setEngineStatus(status, text) {
+  const dot = $('engineDot');
+  dot.className = `engine-dot ${status}`;
+  $('engineStatusText').textContent = text;
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 500);
+}
+
+function safeFileBase(name) {
+  return (name || 'fretcraft_tab').replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_');
+}
+
+function getActiveArrangement() {
+  return state.arrangements ? state.arrangements[state.activeTier] : null;
+}
+
+function renderDemoCards() {
+  const container = $('demoButtonsContainer');
+  container.innerHTML = DEMO_TRACKS.map(
+    (d) => `
+    <button type="button" class="demo-card" data-demo-id="${d.id}">
+      <div>
+        <div class="demo-card-title">${d.title}</div>
+        <div class="demo-card-sub">${d.subtitle}</div>
+      </div>
+      <span class="tier-pill sm ${d.badgeClass}">${d.badge}</span>
+    </button>`
+  ).join('');
+
+  container.querySelectorAll('.demo-card').forEach((btn) => {
+    btn.addEventListener('click', () => handleDemoTrack(btn.dataset.demoId));
+  });
+}
+
+function applyPreset(presetId) {
+  const p = PREPROCESS_PRESETS[presetId] || PREPROCESS_PRESETS.solo;
+  state.preset = p.id;
+  $('optBandpass').checked = p.bandpass;
+  $('optVocal').checked = p.vocalRemoval;
+  $('optHpss').checked = p.hpss;
+
+  $('presetGroup').querySelectorAll('.preset-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.preset === p.id);
+  });
+}
+
+/**
+ * Rebuild beat quantization, chords, 3-tier arrangements, and re-render UI
+ * (fast operation when user changes Tuning, Capo, BPM, or Time Signature — no need to re-run neural net!)
+ */
+function rebuildArrangementsAndRender() {
+  if (!state.audioBuffer) return;
+
+  const rangeStart = state.transcribedRange ? state.transcribedRange.startSec : 0;
+  const rangeEnd = state.transcribedRange ? state.transcribedRange.endSec : state.audioBuffer.duration;
+
+  const quantized = quantizeToMeasures(state.rawNotes, state.audioBuffer.duration, {
+    bpm: state.bpmOverride,
+    timeSignature: state.timeSignature,
+    clipStartSec: rangeStart,
+    clipEndSec: rangeEnd,
+  });
+  detectChordsForMeasures(quantized.measures);
+
+  const result = generateThreeTierArrangements(quantized, {
+    tuningId: state.tuningId,
+    capo: state.capo,
+  });
+
+  state.quantized = quantized;
+  state.originalDifficulty = result.originalDifficulty;
+  state.arrangements = result.tiers;
+
+  $('bpmInput').value = quantized.bpm;
+  $('workbenchPanel').classList.remove('hidden');
+  $('printTopBtn').disabled = false;
+
+  renderActiveTierView();
+}
+
+function renderActiveTierView() {
+  const arr = getActiveArrangement();
+  if (!arr) return;
+
+  // Update segmented tier switcher UI
+  $('tierSegmented').querySelectorAll('.tier-tab-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.tier === state.activeTier);
+  });
+
+  $('exportTierName').textContent = arr.meta.label;
+
+  // Update print header
+  const tuning = getTuning(arr.tuningId);
+  $('printTitle').textContent = `${state.title} — ${arr.meta.label}`;
+  $('printMeta').textContent = `BPM: ${arr.bpm} | 拍号: ${arr.timeSignature} | 调弦: ${tuning.label} | 变调夹: ${arr.capo ? `Capo ${arr.capo}` : '无'} | 综合难度: ${arr.difficulty.overallScore}分 (${arr.difficulty.tier.label})`;
+
+  // Difficulty Dashboard
+  renderDifficultyDashboard($('difficultyDashboard'), {
+    originalDifficulty: state.originalDifficulty,
+    activeArrangement: arr,
+    onJumpMeasure: (mIdx) => {
+      const m = arr.measures[mIdx];
+      if (m) {
+        tabRenderer.scrollToMeasure(mIdx);
+        playback.seek(m.startTime);
+        waveformView.setCurrentTime(m.startTime);
+      }
+    },
+    onApplyCapo: (capoVal) => {
+      state.capo = capoVal;
+      $('capoSelect').value = String(capoVal);
+      rebuildArrangementsAndRender();
+    },
+  });
+
+  // Chord diagrams strip
+  renderChordStrip($('chordStrip'), arr, {
+    onChordClick: (midis) => playback.previewChord(midis),
+  });
+
+  // Interactive SVG TAB
+  tabRenderer.render(arr);
+  tabRenderer.updatePlayhead(playback.getCurrentTime(), playback.isPlaying);
+
+  // Sync playback engine with current arrangement notes
+  playback.setSourceData({
+    originalBuffer: state.audioBuffer,
+    videoEl: state.isVideo ? $('videoPreview') : null,
+    notes: arr.notes,
+    bpm: arr.bpm,
+    beatsPerMeasure: arr.beatsPerMeasure,
+    duration: state.audioBuffer.duration,
+  });
+
+  updateTimeReadout(playback.getCurrentTime());
+}
+
+function updateTimeReadout(cur) {
+  const total = state.audioBuffer ? state.audioBuffer.duration : 0;
+  $('timeReadout').textContent = `${formatTime(cur)} / ${formatTime(total)}`;
+}
+
+function getSensitivityConfig() {
+  const val = Number($('sensitivityRange').value) || 55; // 10..95
+  const norm = (val - 10) / 85; // 0 (conservative) .. 1 (sensitive)
+  const onsetThreshold = Number((0.68 - norm * 0.4).toFixed(3)); // 0.68 .. 0.28
+  const frameThreshold = Number((0.39 - norm * 0.2).toFixed(3)); // 0.39 .. 0.19
+  const dspSensitivity = Number((0.25 + norm * 0.6).toFixed(2));
+  const pitchPreset = PITCH_RANGE_PRESETS[$('pitchRangeSelect').value] || PITCH_RANGE_PRESETS.full;
+  const minNoteLenFrames = Number($('minNoteSelect').value) || 5;
+  return { val, onsetThreshold, frameThreshold, dspSensitivity, pitchPreset, minNoteLenFrames };
+}
+
+function updateSensitivityLabel() {
+  const val = Number($('sensitivityRange').value) || 55;
+  const tag = val < 38 ? '保守' : val > 70 ? '灵敏' : '标准';
+  $('sensitivityLabel').textContent = `${tag} (${val})`;
+}
+
+function updateClipScopeUI() {
+  const badge = $('clipScopeBadge');
+  const fullBtn = $('transcribeFullBtn');
+  if (state.transcribedRange) {
+    const { startSec, endSec } = state.transcribedRange;
+    badge.textContent = `选区 ${formatTime(startSec)} → ${formatTime(endSec)}`;
+    badge.className = 'tier-pill sm beginner';
+    fullBtn.classList.remove('hidden');
+  } else {
+    badge.textContent = '全曲';
+    badge.className = 'tier-pill sm intermediate';
+    fullBtn.classList.add('hidden');
+  }
+}
+
+/**
+ * Run preprocessing + transcription pipeline on currently loaded AudioBuffer
+ * @param {{ range?: { startSec: number, endSec: number } | null }} [opts]
+ */
+async function runTranscriptionPipeline(opts = {}) {
+  if (!state.audioBuffer || state.isBusy) return;
+  state.isBusy = true;
+  showError('');
+  playback.stop();
+
+  const reBtn = $('reanalyzeBtn');
+  const rangeBtn = $('transcribeRangeBtn');
+  reBtn.disabled = true;
+  rangeBtn.disabled = true;
+
+  if (opts.range !== undefined) {
+    state.transcribedRange = opts.range;
+  }
+  updateClipScopeUI();
+
+  try {
+    const preOpts = {
+      bandpass: $('optBandpass').checked,
+      vocalRemoval: $('optVocal').checked,
+      hpss: $('optHpss').checked,
+    };
+    const sens = getSensitivityConfig();
+
+    const activeRange = state.transcribedRange;
+    const rangeStart = activeRange ? activeRange.startSec : 0;
+    const rangeEnd = activeRange ? activeRange.endSec : state.audioBuffer.duration;
+    const workingBuffer = activeRange
+      ? sliceAudioBuffer(state.audioBuffer, rangeStart, rangeEnd)
+      : state.audioBuffer;
+
+    setProgress(8, activeRange ? `正在截取选区 (${formatTime(rangeStart)}→${formatTime(rangeEnd)}) 并预处理...` : '正在预处理音频...');
+    const pre = await preprocessForTranscription(workingBuffer, preOpts, (p, stage) => {
+      setProgress(5 + p * 0.28, stage);
+    });
+
+    const preTags = [];
+    if (pre.appliedBandpass) preTags.push('吉他带通');
+    if (pre.appliedVocalRemoval) preTags.push('立体声抑人声');
+    if (pre.appliedHpss) preTags.push('HPSS抑鼓');
+    preTags.push(`音域 ${sens.pitchPreset.label}`);
+    $('preprocessMetaInfo').textContent = `参数：${preTags.join(' + ')}`;
+
+    const chosenEngine = $('engineSelect').value;
+    let transcription;
+
+    if (chosenEngine === 'basic-pitch' && isBasicPitchRuntimeAvailable()) {
+      try {
+        transcription = await transcribeWithBasicPitch(
+          pre.samples,
+          {
+            onsetThreshold: preOpts.hpss ? Math.max(0.24, sens.onsetThreshold - 0.04) : sens.onsetThreshold,
+            frameThreshold: sens.frameThreshold,
+            minNoteLenFrames: sens.minNoteLenFrames,
+            minMidi: sens.pitchPreset.minMidi,
+            maxMidi: sens.pitchPreset.maxMidi,
+          },
+          (p, stage) => setProgress(35 + p * 0.56, stage)
+        );
+      } catch (mlErr) {
+        console.warn('Basic Pitch fallback to DSP:', mlErr);
+        setEngineStatus('fallback', 'Basic Pitch 回退至纯 DSP 引擎');
+        transcription = await transcribeWithDSP(
+          pre.samples,
+          {
+            sensitivity: sens.dspSensitivity,
+            minMidi: sens.pitchPreset.minMidi,
+            maxMidi: sens.pitchPreset.maxMidi,
+          },
+          (p, stage) => setProgress(35 + p * 0.56, stage)
+        );
+      }
+    } else {
+      transcription = await transcribeWithDSP(
+        pre.samples,
+        {
+          sensitivity: sens.dspSensitivity,
+          minMidi: sens.pitchPreset.minMidi,
+          maxMidi: sens.pitchPreset.maxMidi,
+        },
+        (p, stage) => setProgress(35 + p * 0.56, stage)
+      );
+    }
+
+    // Shift clipped timestamps back into the original full media timeline
+    state.rawNotes =
+      rangeStart > 0
+        ? transcription.notes.map((n) => ({
+            ...n,
+            startTime: n.startTime + rangeStart,
+            endTime: n.endTime + rangeStart,
+          }))
+        : transcription.notes;
+    state.usedEngine = transcription.engine;
+
+    if (!state.rawNotes.length) {
+      showError('当前参数下未检测到清晰吉他音符，请尝试调高「起音灵敏度」、放宽「音域过滤」或切换至「纯 DSP 引擎」重新扒谱。');
+    }
+
+    setProgress(95, '正在计算 Viterbi 吉他把位与三档难度改编...');
+    rebuildArrangementsAndRender();
+
+    // Auto-align playback loop and playhead to trimmed range if active
+    if (activeRange) {
+      playback.setLoop(rangeStart, rangeEnd);
+      waveformView.setLoop(rangeStart, rangeEnd);
+      playback.seek(rangeStart);
+      waveformView.setCurrentTime(rangeStart);
+    }
+
+    setProgress(
+      100,
+      `扒谱完成（${transcription.engine === 'basic-pitch' ? 'Basic Pitch AI' : 'DSP 极速引擎'} · 识别 ${state.rawNotes.length} 个音符）`
+    );
+
+    setTimeout(() => setProgress(0, '', false), 1400);
+  } catch (err) {
+    console.error(err);
+    showError(err?.message || '处理音频时发生未知错误');
+    setProgress(0, '', false);
+  } finally {
+    state.isBusy = false;
+    reBtn.disabled = false;
+    rangeBtn.disabled = !(state.selectionStart != null && state.selectionEnd != null);
+  }
+}
+
+function loadAudioIntoMediaDeck({ audioBuffer, title, isVideo = false, mediaUrl = null, tone = null, suggestedBpm = null }) {
+  if (state.mediaUrl && state.mediaUrl !== mediaUrl) {
+    URL.revokeObjectURL(state.mediaUrl);
+  }
+
+  state.title = title;
+  state.audioBuffer = audioBuffer;
+  state.wavBlob = null; // lazily encoded on download
+  state.isVideo = isVideo;
+  state.mediaUrl = mediaUrl;
+  state.bpmOverride = suggestedBpm;
+  state.activeTier = 'master';
+
+  if (tone) {
+    $('toneSelect').value = tone;
+    playback.setTone(tone);
+  }
+
+  $('mediaPanel').classList.remove('hidden');
+  $('trackTitleHeading').textContent = `${isVideo ? '视频已分离音轨' : '已加载音频'}：${title}`;
+  $('audioMetaInfo').textContent = `时长 ${formatTime(audioBuffer.duration)} · ${audioBuffer.sampleRate} Hz · ${audioBuffer.numberOfChannels === 2 ? '立体声' : '单声道'}`;
+
+  const videoBox = $('videoPreviewBox');
+  const videoEl = $('videoPreview');
+  if (isVideo && mediaUrl) {
+    videoEl.src = mediaUrl;
+    videoBox.classList.remove('hidden');
+  } else {
+    videoEl.removeAttribute('src');
+    videoEl.load();
+    videoBox.classList.add('hidden');
+  }
+
+  const peaks = computeWaveformPeaks(audioBuffer, 640);
+  waveformView.setData(peaks, audioBuffer.duration);
+  playback.setLoop(null, null);
+  state.selectionStart = null;
+  state.selectionEnd = null;
+  state.transcribedRange = null;
+  updateClipScopeUI();
+  $('clearLoopBtn').disabled = true;
+  $('transcribeRangeBtn').disabled = true;
+  $('reanalyzeBtn').disabled = false;
+}
+
+async function handleUploadedFile(file) {
+  if (!file || state.isBusy) return;
+  showError('');
+  playback.stop();
+
+  try {
+    setProgress(5, '正在读取文件并分离音频...');
+    const extracted = await extractAudioFromFile(file, (p, stage) => {
+      setProgress(p * 0.25, stage);
+    });
+    loadAudioIntoMediaDeck({
+      audioBuffer: extracted.audioBuffer,
+      title: extracted.fileName,
+      isVideo: extracted.isVideo,
+      mediaUrl: extracted.mediaUrl,
+      suggestedBpm: null,
+    });
+    await runTranscriptionPipeline();
+  } catch (err) {
+    console.error(err);
+    showError(err?.message || '文件解码失败');
+    setProgress(0, '', false);
+  }
+}
+
+async function handleDemoTrack(demoId) {
+  if (state.isBusy) return;
+  showError('');
+  playback.stop();
+  applyPreset('solo');
+
+  try {
+    setProgress(8, '正在生成内置演示吉他音频...');
+    const { audioBuffer, demo } = await generateDemoAudioBuffer(demoId);
+    loadAudioIntoMediaDeck({
+      audioBuffer,
+      title: demo.title,
+      isVideo: false,
+      mediaUrl: null,
+      tone: demo.tone,
+      suggestedBpm: demo.bpm,
+    });
+    await runTranscriptionPipeline();
+  } catch (err) {
+    console.error(err);
+    showError(err?.message || '生成演示音频失败');
+    setProgress(0, '', false);
+  }
+}
+
+function getOrEncodeWav() {
+  if (!state.audioBuffer) return null;
+  if (!state.wavBlob) {
+    state.wavBlob = encodeWavBlob(state.audioBuffer);
+  }
+  return state.wavBlob;
+}
+
+function bindEvents() {
+  const dropzone = $('dropzone');
+  const fileInput = $('fileInput');
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files[0]) {
+      handleUploadedFile(fileInput.files[0]);
+      fileInput.value = '';
+    }
+  });
+
+  ['dragenter', 'dragover'].forEach((evt) => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+  });
+  ['dragleave', 'drop'].forEach((evt) => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+    });
+  });
+  dropzone.addEventListener('drop', (e) => {
+    const f = e.dataTransfer?.files?.[0];
+    if (f) handleUploadedFile(f);
+  });
+
+  // Preprocessing presets
+  $('presetGroup').querySelectorAll('.preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+  });
+
+  $('reanalyzeBtn').addEventListener('click', () => {
+    state.bpmOverride = null;
+    runTranscriptionPipeline();
+  });
+
+  $('sensitivityRange').addEventListener('input', updateSensitivityLabel);
+
+  $('transcribeRangeBtn').addEventListener('click', () => {
+    if (state.selectionStart == null || state.selectionEnd == null) return;
+    state.bpmOverride = null;
+    runTranscriptionPipeline({
+      range: { startSec: state.selectionStart, endSec: state.selectionEnd },
+    });
+  });
+
+  $('transcribeFullBtn').addEventListener('click', () => {
+    state.bpmOverride = null;
+    state.selectionStart = null;
+    state.selectionEnd = null;
+    playback.setLoop(null, null);
+    waveformView.setLoop(null, null);
+    $('clearLoopBtn').disabled = true;
+    $('transcribeRangeBtn').disabled = true;
+    $('loopStatusLabel').textContent = '提示：点击波形跳转，拖拽框选 A-B 区间可循环或「仅扒选区」';
+    runTranscriptionPipeline({ range: null });
+  });
+
+  // Tier switcher
+  $('tierSegmented').querySelectorAll('.tier-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.arrangements) return;
+      state.activeTier = btn.dataset.tier;
+      const wasPlaying = playback.isPlaying;
+      const curPos = playback.getCurrentTime();
+      if (wasPlaying) playback.pause();
+      renderActiveTierView();
+      if (wasPlaying) playback.play(curPos);
+    });
+  });
+
+  // Playback controls
+  $('playPauseBtn').addEventListener('click', () => {
+    if (playback.isPlaying) playback.pause();
+    else playback.play();
+  });
+  $('stopBtn').addEventListener('click', () => playback.stop());
+
+  $('playModeSelect').addEventListener('change', (e) => playback.setMode(e.target.value));
+  $('toneSelect').addEventListener('change', (e) => playback.setTone(e.target.value));
+  $('speedSelect').addEventListener('change', (e) => playback.setPlaybackRate(parseFloat(e.target.value)));
+  $('metronomeCheck').addEventListener('change', (e) => playback.setMetronome(e.target.checked));
+
+  $('clearLoopBtn').addEventListener('click', () => {
+    state.selectionStart = null;
+    state.selectionEnd = null;
+    playback.setLoop(null, null);
+    waveformView.setLoop(null, null);
+    $('clearLoopBtn').disabled = true;
+    $('transcribeRangeBtn').disabled = true;
+    $('loopStatusLabel').textContent = '提示：点击波形跳转，拖拽框选 A-B 区间可循环或「仅扒选区」';
+  });
+
+  // Guitar neck & rhythm params
+  $('tuningSelect').addEventListener('change', (e) => {
+    state.tuningId = e.target.value;
+    rebuildArrangementsAndRender();
+  });
+  $('capoSelect').addEventListener('change', (e) => {
+    state.capo = Number(e.target.value) || 0;
+    rebuildArrangementsAndRender();
+  });
+  $('bpmInput').addEventListener('change', (e) => {
+    const v = Number(e.target.value);
+    if (v >= 40 && v <= 240) {
+      state.bpmOverride = v;
+      rebuildArrangementsAndRender();
+    }
+  });
+  $('timeSigSelect').addEventListener('change', (e) => {
+    state.timeSignature = e.target.value;
+    rebuildArrangementsAndRender();
+  });
+
+  // Exports
+  const downloadWav = () => {
+    const blob = getOrEncodeWav();
+    if (blob) triggerDownload(blob, `${safeFileBase(state.title)}_audio.wav`);
+  };
+  $('downloadWavTopBtn').addEventListener('click', downloadWav);
+  $('exportWavBtn').addEventListener('click', downloadWav);
+
+  $('exportAsciiBtn').addEventListener('click', () => {
+    const arr = getActiveArrangement();
+    if (!arr) return;
+    const text = exportAsciiTab(arr, { title: state.title });
+    triggerDownload(
+      new Blob([text], { type: 'text/plain;charset=utf-8' }),
+      `${safeFileBase(state.title)}_${arr.tierId}.txt`
+    );
+  });
+
+  $('exportMidiBtn').addEventListener('click', () => {
+    const arr = getActiveArrangement();
+    if (!arr) return;
+    const blob = exportMidiBlob(arr, { title: `${state.title} (${arr.meta.label})` });
+    triggerDownload(blob, `${safeFileBase(state.title)}_${arr.tierId}.mid`);
+  });
+
+  $('exportXmlBtn').addEventListener('click', () => {
+    const arr = getActiveArrangement();
+    if (!arr) return;
+    const xml = exportMusicXml(arr, { title: state.title });
+    triggerDownload(
+      new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml;charset=utf-8' }),
+      `${safeFileBase(state.title)}_${arr.tierId}.musicxml`
+    );
+  });
+
+  const doPrint = () => window.print();
+  $('exportPrintBtn').addEventListener('click', doPrint);
+  $('printTopBtn').addEventListener('click', doPrint);
+
+  // Spacebar toggles play/pause when not typing in an input
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && state.arrangements && !['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      if (playback.isPlaying) playback.pause();
+      else playback.play();
+    }
+  });
+
+  // Re-layout SVG TAB on resize
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const arr = getActiveArrangement();
+      if (arr) {
+        tabRenderer.render(arr);
+        tabRenderer.updatePlayhead(playback.getCurrentTime(), playback.isPlaying);
+      }
+    }, 180);
+  });
+}
+
+async function initModelWarmup() {
+  if (!isBasicPitchRuntimeAvailable()) {
+    setEngineStatus('fallback', 'TF.js 未就绪 · 使用纯 DSP 极速引擎');
+    $('engineSelect').value = 'dsp';
+    return;
+  }
+  try {
+    await loadBasicPitchModel('./models/basic-pitch/model.json');
+    setEngineStatus('ready', 'Basic Pitch 本地 AI 已就绪');
+  } catch (err) {
+    console.warn('Model warmup failed:', err);
+    setEngineStatus('fallback', '本地模型加载失败 · 自动使用纯 DSP 引擎');
+    $('engineSelect').value = 'dsp';
+  }
+}
+
+function bootstrap() {
+  playback = new PlaybackController();
+  playback.onTick = (t) => {
+    waveformView.setCurrentTime(t);
+    tabRenderer.updatePlayhead(t, playback.isPlaying);
+    updateTimeReadout(t);
+  };
+  playback.onStateChange = (playing) => {
+    $('playPauseBtn').textContent = playing ? '❚❚ 暂停' : '▶ 试听播放';
+  };
+
+  waveformView = new WaveformView($('waveformCanvas'), {
+    onSeek: (t) => {
+      playback.seek(t);
+      tabRenderer.updatePlayhead(t, playback.isPlaying);
+      updateTimeReadout(t);
+    },
+    onLoopChange: (start, end) => {
+      playback.setLoop(start, end);
+      const hasLoop = start != null && end != null;
+      state.selectionStart = hasLoop ? start : null;
+      state.selectionEnd = hasLoop ? end : null;
+      $('clearLoopBtn').disabled = !hasLoop;
+      $('transcribeRangeBtn').disabled = !hasLoop || state.isBusy;
+      $('loopStatusLabel').textContent = hasLoop
+        ? `已框选 ${formatTime(start)} → ${formatTime(end)}（可点击「仅扒当前选区」加速精准扒谱）`
+        : '提示：点击波形跳转，拖拽框选 A-B 区间可循环或「仅扒选区」';
+    },
+  });
+
+  tabRenderer = new TabRenderer($('tabCanvas'), {
+    onSeekMeasure: (timeSec) => {
+      playback.seek(timeSec);
+      waveformView.setCurrentTime(timeSec);
+      tabRenderer.updatePlayhead(timeSec, playback.isPlaying);
+      updateTimeReadout(timeSec);
+    },
+    onNoteClick: (midi, timeSec) => {
+      playback.previewNote(midi);
+      if (!playback.isPlaying) {
+        playback.seek(timeSec);
+        waveformView.setCurrentTime(timeSec);
+        tabRenderer.updatePlayhead(timeSec, false);
+      }
+    },
+  });
+
+  renderDemoCards();
+  updateSensitivityLabel();
+  bindEvents();
+  initModelWarmup();
+}
+
+bootstrap();
