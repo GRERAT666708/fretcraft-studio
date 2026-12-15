@@ -21,6 +21,7 @@ import {
   isBasicPitchRuntimeAvailable,
   loadBasicPitchModel,
   transcribeWithBasicPitch,
+  detectMusicalKey,
 } from './transcription/basic-pitch-engine.js';
 import { transcribeWithDSP } from './transcription/dsp-engine.js';
 import { quantizeToMeasures } from './transcription/beat-tracker.js';
@@ -34,6 +35,7 @@ import { renderChordStrip } from './ui/chord-diagram.js';
 import { TabRenderer } from './ui/tab-renderer.js';
 import { renderDifficultyDashboard } from './ui/difficulty-panel.js';
 import { FretboardView } from './ui/fretboard-view.js';
+import { TabEditor } from './ui/tab-editor.js';
 
 import { exportAsciiTab } from './export/ascii-tab.js';
 import { exportMidiBlob } from './export/midi-exporter.js';
@@ -55,6 +57,7 @@ const state = {
   isVideo: false,
   mediaUrl: null,
   rawNotes: [],
+  detectedKey: null,
   usedEngine: 'basic-pitch',
   quantized: null,
   arrangements: null,
@@ -76,6 +79,7 @@ let playback;
 let waveformView;
 let tabRenderer;
 let fretboardView;
+let tabEditor;
 const demoAudioCache = new Map();
 let activePreviewDemoId = null;
 
@@ -278,9 +282,15 @@ function renderActiveTierView() {
     onChordClick: (midis) => playback.previewChord(midis),
   });
 
-  // Live Interactive Fretboard
+  // Live Interactive Fretboard & Inline Note Editor
   fretboardView.setArrangement(arr);
   fretboardView.updateAtTime(playback.getCurrentTime(), playback.isPlaying);
+  tabEditor.setArrangement(arr);
+  tabRenderer.setSelectedNoteId(tabEditor.selectedNoteId);
+
+  if (state.detectedKey) {
+    $('detectedKeyBadge').textContent = `调性：${state.detectedKey.label}`;
+  }
 
   // Interactive SVG TAB
   tabRenderer.render(arr);
@@ -413,11 +423,12 @@ async function runTranscriptionPipeline(opts = {}) {
         transcription = await transcribeWithBasicPitch(
           pre.samples,
           {
-            onsetThreshold: preOpts.hpss ? Math.max(0.24, sens.onsetThreshold - 0.04) : sens.onsetThreshold,
+            onsetThreshold: preOpts.hpss ? Math.max(0.28, sens.onsetThreshold - 0.04) : sens.onsetThreshold,
             frameThreshold: sens.frameThreshold,
             minNoteLenFrames: sens.minNoteLenFrames,
             minMidi: sens.pitchPreset.minMidi,
             maxMidi: sens.pitchPreset.maxMidi,
+            inferOnsets: sens.val > 72,
           },
           (p, stage) => setProgress(35 + p * 0.56, stage)
         );
@@ -456,6 +467,7 @@ async function runTranscriptionPipeline(opts = {}) {
           }))
         : transcription.notes;
     state.usedEngine = transcription.engine;
+    state.detectedKey = transcription.detectedKey || detectMusicalKey(state.rawNotes);
 
     if (!state.rawNotes.length) {
       showError('当前参数下未检测到清晰吉他音符，请尝试调高「起音灵敏度」、放宽「音域过滤」或切换至「纯 DSP 引擎」重新扒谱。');
@@ -722,6 +734,20 @@ function bindEvents() {
   $('stickyVolume').addEventListener('input', (e) => {
     playback.setVolume(Number(e.target.value) / 100);
   });
+
+  // TAB Sheet Theme (Paper-White default vs Dark) & Zoom
+  $('sheetThemeBtn').addEventListener('click', () => {
+    const next = tabRenderer.sheetTheme === 'light' ? 'dark' : 'light';
+    tabRenderer.setSheetTheme(next);
+    const btn = $('sheetThemeBtn');
+    btn.textContent = next === 'light' ? '☀ 纸质亮谱' : '🌙 暗色谱';
+    btn.classList.toggle('is-active', next === 'light');
+  });
+
+  $('tabZoomSelect').addEventListener('change', (e) => {
+    tabRenderer.setZoom(parseFloat(e.target.value));
+    tabRenderer.updatePlayhead(playback.getCurrentTime(), playback.isPlaying);
+  });
   $('toneSelect').addEventListener('change', (e) => playback.setTone(e.target.value));
   $('speedSelect').addEventListener('change', (e) => playback.setPlaybackRate(parseFloat(e.target.value)));
   $('metronomeCheck').addEventListener('change', (e) => playback.setMetronome(e.target.checked));
@@ -851,6 +877,13 @@ function bootstrap() {
   playback.onPreviewStateChange = (demoId) => {
     updateDemoPreviewButtons(demoId);
   };
+  playback.onSamplesStatus = (toneId, ready) => {
+    const badge = $('sampleStatusBadge');
+    if (ready && badge) {
+      badge.classList.remove('hidden');
+      badge.textContent = `🎸 真实${toneId === 'nylon' ? '尼龙' : toneId === 'electric' ? '电吉他' : '木吉他'}采样已加载`;
+    }
+  };
 
   waveformView = new WaveformView($('waveformCanvas'), {
     onSeek: (t) => {
@@ -878,15 +911,36 @@ function bootstrap() {
     },
   });
 
+  tabEditor = new TabEditor($('tabEditorBar'), {
+    onArrangementMutated: (arr, selectedId) => {
+      if (state.activeTier === 'master') {
+        state.originalDifficulty = arr.difficulty;
+      }
+      tabRenderer.setSelectedNoteId(selectedId);
+      renderActiveTierView();
+    },
+    onPreviewNote: (midi, strIdx, fret) => {
+      playback.previewNote(midi);
+      if (Number.isInteger(strIdx) && Number.isInteger(fret)) {
+        fretboardView.flashManualNote(strIdx, fret, midi);
+      }
+    },
+    onDeselect: () => {
+      tabRenderer.setSelectedNoteId(null);
+    },
+  });
+
   tabRenderer = new TabRenderer($('tabCanvas'), {
     onSeekMeasure: (timeSec) => {
+      tabEditor.clearSelection();
       playback.seek(timeSec);
       waveformView.setCurrentTime(timeSec);
       tabRenderer.updatePlayhead(timeSec, playback.isPlaying);
       fretboardView.updateAtTime(timeSec, playback.isPlaying);
       updateTimeReadout(timeSec);
     },
-    onNoteClick: (midi, timeSec, strIdx, fret) => {
+    onNoteClick: (midi, timeSec, strIdx, fret, noteId) => {
+      tabEditor.selectNote(noteId);
       playback.previewNote(midi);
       if (Number.isInteger(strIdx) && Number.isInteger(fret)) {
         fretboardView.flashManualNote(strIdx, fret, midi);

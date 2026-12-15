@@ -260,8 +260,26 @@
       <!-- Live Interactive Guitar Fretboard Visualizer -->
       <div id="fretboardContainer"></div>
 
+      <!-- TAB Sheet Controls & Inline Note Editor -->
+      <div class="tab-toolbar-row">
+        <div class="transport-group">
+          <h3 class="panel-title" style="font-size: 14px">六线谱（TAB）</h3>
+          <span class="tier-pill sm intermediate" id="detectedKeyBadge">调性：--</span>
+          <span class="tier-pill sm beginner hidden" id="sampleStatusBadge">🎸 真琴采样已就绪</span>
+        </div>
+        <div class="transport-group">
+          <button type="button" class="fb-btn is-active" id="sheetThemeBtn" title="切换白底纸质乐谱或暗色录音室乐谱">☀ 纸质亮谱</button>
+          <select id="tabZoomSelect" class="select-ctrl" title="调节六线谱排版缩放">
+            <option value="0.88">88% 紧凑</option>
+            <option value="1" selected>100% 标准</option>
+            <option value="1.18">118% 大字舒适</option>
+          </select>
+        </div>
+      </div>
+      <div id="tabEditorBar" class="tab-editor-bar is-idle"></div>
+
       <!-- Interactive SVG 6-String TAB -->
-      <div class="tab-canvas" id="tabCanvas"></div>
+      <div class="tab-canvas" id="tabCanvas" data-sheet-theme="light"></div>
 
       <!-- Export Toolbar -->
       <div class="export-bar">

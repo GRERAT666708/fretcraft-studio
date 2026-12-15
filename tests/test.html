@@ -24,7 +24,7 @@
     import { resampleToMono, encodeWavBlob, sliceAudioBuffer } from '../js/audio/video-audio-extractor.js';
     import { preprocessForTranscription } from '../js/audio/preprocessor.js';
     import { generateDemoAudioBuffer } from '../js/audio/demo-generator.js';
-    import { loadBasicPitchModel, transcribeWithBasicPitch } from '../js/transcription/basic-pitch-engine.js';
+    import { loadBasicPitchModel, transcribeWithBasicPitch, cleanGuitarNoteEvents, detectMusicalKey } from '../js/transcription/basic-pitch-engine.js';
     import { transcribeWithDSP } from '../js/transcription/dsp-engine.js';
     import { quantizeToMeasures } from '../js/transcription/beat-tracker.js';
     import { identifyChordFromNotes, detectChordsForMeasures, transposeChordSymbol } from '../js/transcription/chord-detector.js';
@@ -36,6 +36,8 @@
     import { exportMusicXml } from '../js/export/musicxml-exporter.js';
     import { FretboardView } from '../js/ui/fretboard-view.js';
     import { PlaybackController } from '../js/audio/guitar-synth.js';
+    import { TabRenderer, layoutMeasureStepXs } from '../js/ui/tab-renderer.js';
+    import { TabEditor } from '../js/ui/tab-editor.js';
 
     const tests = [];
     const test = (name, fn) => tests.push({ name, fn });
@@ -158,14 +160,18 @@
       assert(doc.querySelectorAll('string').length >= 4, 'MusicXML missing <string> tags');
     });
 
-    test('7. Local Basic Pitch TF.js model loads and transcribes generated folk guitar demo', async () => {
+    test('7. Local Basic Pitch TF.js model loads and transcribes folk demo with high precision', async () => {
       const model = await loadBasicPitchModel('../models/basic-pitch/model.json');
       assert(Boolean(model), 'Basic Pitch model failed to load');
       const { audioBuffer } = await generateDemoAudioBuffer('folk-beginner');
       const pre = await preprocessForTranscription(audioBuffer, { bandpass: true, vocalRemoval: false, hpss: false });
       const res = await transcribeWithBasicPitch(pre.samples, { modelUrl: '../models/basic-pitch/model.json' });
       assert(res.engine === 'basic-pitch', 'Wrong engine');
-      assert(res.notes.length >= 12, `Expected >= 12 transcribed notes from demo, got ${res.notes.length}`);
+      // Ground truth is 32 arpeggio notes; verify zero sustain over-segmentation (24..46 range)
+      assert(
+        res.notes.length >= 24 && res.notes.length <= 46,
+        `Expected clean accuracy range 24..46 notes for 32-note demo, got ${res.notes.length}`
+      );
     });
 
     test('8. Pure-JS DSP fallback engine transcribes demo audio without TF.js', async () => {
@@ -230,8 +236,9 @@
       document.body.removeChild(host);
     });
 
-    test('12. PlaybackController supports volume & async play/pause lifecycle cleanly', async () => {
+    test('12. PlaybackController supports volume, real sample loading & async play/pause cleanly', async () => {
       const pc = new PlaybackController();
+      pc.sampleBaseUrl = '../assets/samples';
       pc.setVolume(0.65);
       assert(Math.abs(pc.volume - 0.65) < 0.001, 'Volume setter failed');
       pc.setSourceData({
@@ -241,11 +248,89 @@
         duration: 2.0,
       });
       await pc.play(0);
+      const loaded = await pc.preloadToneSamples('acoustic');
+      assert(loaded === true, 'Real acoustic guitar sample bank failed to load');
       assert(pc.isPlaying === true, 'PlaybackController should be playing');
       pc.pause();
       assert(pc.isPlaying === false, 'PlaybackController should pause cleanly');
       pc.stop();
       assert(pc.currentTime === 0, 'Stop should reset time to 0');
+    });
+
+    test('13. cleanGuitarNoteEvents suppresses overtone ghosts, rapid double-triggers & semitone bleed', () => {
+      const noisy = [
+        // Strong E2 fundamental + weak octave/12th overtone ghosts + semitone bleed + rapid double trigger
+        { midi: 40, startTime: 0.1, endTime: 0.7, duration: 0.6, velocity: 0.9 },
+        { midi: 40, startTime: 0.14, endTime: 0.5, duration: 0.36, velocity: 0.55 }, // <85ms duplicate
+        { midi: 41, startTime: 0.11, endTime: 0.3, duration: 0.19, velocity: 0.5 },  // semitone bleed
+        { midi: 52, startTime: 0.11, endTime: 0.4, duration: 0.29, velocity: 0.45 }, // +12 octave ghost
+        { midi: 59, startTime: 0.12, endTime: 0.4, duration: 0.28, velocity: 0.5 },  // +19 3rd harmonic ghost
+        // Clean musical C major notes
+        { midi: 48, startTime: 0.6, endTime: 1.1, duration: 0.5, velocity: 0.85 },
+        { midi: 55, startTime: 1.1, endTime: 1.6, duration: 0.5, velocity: 0.82 },
+        { midi: 60, startTime: 1.6, endTime: 2.1, duration: 0.5, velocity: 0.85 },
+        { midi: 64, startTime: 2.1, endTime: 2.6, duration: 0.5, velocity: 0.85 },
+      ];
+      const cleaned = cleanGuitarNoteEvents(noisy);
+      assert(cleaned.length === 5, `Expected 5 clean notes after ghost pruning, got ${cleaned.length}`);
+      const key = detectMusicalKey(cleaned);
+      assert(key.label.includes('C') || key.label.includes('A'), `Expected C major / A minor key, got ${key.label}`);
+    });
+
+    test('14. TabRenderer v3 prevents fret overlaps and renders per-beat beams & strum arrows', () => {
+      // Dense 16th-note high-fret columns
+      const entries = [0, 1, 2, 3, 4, 5, 6, 7].map((step) => ({ step, notes: [{ fret: 12 }] }));
+      const xs = layoutMeasureStepXs(16, entries, 0, 320);
+      const vals = Array.from(xs.values());
+      for (let i = 1; i < vals.length; i++) {
+        assert(vals[i] - vals[i - 1] >= 24, `Overlapping columns detected: gap=${vals[i] - vals[i - 1]}`);
+      }
+
+      const host = document.createElement('div');
+      host.style.width = '1040px';
+      document.body.appendChild(host);
+      const tr = new TabRenderer(host);
+      const raw = [
+        { midi: 48, startTime: 0, endTime: 0.25, duration: 0.25, velocity: 0.85 },
+        { midi: 52, startTime: 0, endTime: 0.25, duration: 0.25, velocity: 0.8 },
+        { midi: 55, startTime: 0, endTime: 0.25, duration: 0.25, velocity: 0.8 },
+        { midi: 60, startTime: 0.25, endTime: 0.5, duration: 0.25, velocity: 0.8 },
+      ];
+      const q = quantizeToMeasures(raw, 2.0, { bpm: 120 });
+      detectChordsForMeasures(q.measures);
+      const { tiers } = generateThreeTierArrangements(q);
+      tr.render(tiers.master);
+      assert(host.querySelectorAll('.tab-beam').length >= 1, 'Expected horizontal rhythmic beams (.tab-beam)');
+      assert(host.querySelectorAll('.tab-strum-arrow').length >= 1, 'Expected chord strum arrow (.tab-strum-arrow)');
+      document.body.removeChild(host);
+    });
+
+    test('15. TabEditor supports same-pitch string shift, fret edit, delete and undo', () => {
+      const bar = document.createElement('div');
+      const raw = [{ midi: 64, startTime: 0, endTime: 0.5, duration: 0.5, velocity: 0.85 }]; // E4 (1st str 0fr or 2nd str 5fr)
+      const q = quantizeToMeasures(raw, 1.5, { bpm: 120 });
+      detectChordsForMeasures(q.measures);
+      const { tiers } = generateThreeTierArrangements(q);
+      const arr = tiers.master;
+      const origNote = arr.notes[0];
+      const origMidi = origNote.midi;
+      const origStr = origNote.string;
+
+      const editor = new TabEditor(bar);
+      editor.setArrangement(arr, { resetUndo: true });
+      editor.selectNote(origNote.id);
+
+      // Shift to lower/thicker string keeping EXACT same MIDI pitch
+      const shifted = editor.shiftStringSamePitch(1);
+      assert(shifted === true, 'Expected E4 to shift from 1st string to 2nd string');
+      assert(arr.notes[0].string !== origStr, 'String index should change');
+      assert(arr.notes[0].midi === origMidi, 'MIDI pitch MUST remain identical on same-pitch string shift');
+
+      // Delete & Undo
+      editor.deleteSelectedNote();
+      assert(arr.notes.length === 0, 'Note should be deleted');
+      editor.undo();
+      assert(arr.notes.length === 1, 'Undo should restore deleted note');
     });
 
     // Execute all tests

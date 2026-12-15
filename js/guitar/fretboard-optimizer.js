@@ -1,8 +1,7 @@
 /**
- * Viterbi / Dynamic Programming Guitar Fretboard Fingering Optimizer
- * Assigns optimal (string, fret) coordinates to polyphonic note sequences,
- * minimizing hand position shifts, excessive finger stretch, and awkward cross-string inversions,
- * and infers expressive guitar techniques (bend, hammer-on, pull-off, slide, barre).
+ * Viterbi / Dynamic Programming Guitar Fretboard Fingering Optimizer (v3 — Chord-Shape Anchored)
+ * Uses each measure's detected chord voicing as an ergonomic hand-shape anchor so arpeggiated
+ * passages hold real-world guitar grips instead of jumping erratically across the neck.
  */
 
 import {
@@ -10,15 +9,38 @@ import {
   getCandidatePositionsForMidi,
   fitMidiToGuitarRange,
 } from './tunings.js';
+import { getChordVoicing, transposeChordSymbol } from '../transcription/chord-detector.js';
 
 const MAX_STATES_PER_SLICE = 28;
 
 /**
- * Evaluate ergonomic cost of a single simultaneous chord/slice fingering.
- * @param {Array<{ string: number, fret: number, midi: number }>} combo
- * @param {object} weights
+ * Build a lookup Map<measureIndex, Set<"string:fret">> for standard guitar chord grips
  */
-function scoreSliceCombo(combo, weights) {
+function buildChordAnchorMap(measures, capo = 0, preferEasy = false) {
+  const map = new Map();
+  if (!measures || !measures.length) return map;
+
+  for (const m of measures) {
+    const chord = m.chords && m.chords[0];
+    if (!chord || !chord.name || chord.name === 'N.C.') continue;
+    const shapeName = capo > 0 ? transposeChordSymbol(chord.name, -capo) : chord.name;
+    const voicing = getChordVoicing(shapeName, { preferEasy });
+    if (!voicing || !voicing.frets) continue;
+
+    const pairs = new Set();
+    for (let vIdx = 0; vIdx < 6; vIdx++) {
+      const f = voicing.frets[vIdx];
+      if (f >= 0) {
+        const strIdx = 5 - vIdx; // voicing[0]=E6 -> string 5
+        pairs.add(`${strIdx}:${f}`);
+      }
+    }
+    map.set(m.index, pairs);
+  }
+  return map;
+}
+
+function scoreSliceCombo(combo, weights, chordAnchorSet) {
   const nonOpen = combo.filter((c) => c.fret > 0);
   const frets = nonOpen.map((c) => c.fret);
   const minFret = frets.length ? Math.min(...frets) : 0;
@@ -32,13 +54,20 @@ function scoreSliceCombo(combo, weights) {
   // Prefer open strings naturally
   cost -= openCount * weights.openBonus;
 
-  // Prefer comfortable lower-to-mid positions unless melody forces high frets
+  // Strong ergonomic bonus when note coordinates match the active measure's guitar chord grip!
+  if (chordAnchorSet && chordAnchorSet.size > 0) {
+    for (const c of combo) {
+      if (chordAnchorSet.has(`${c.string}:${c.fret}`)) {
+        cost -= weights.chordAnchorBonus;
+      }
+    }
+  }
+
   cost += avgFret * weights.fretHeightWeight;
   if (maxFret > weights.preferredMaxFret) {
     cost += (maxFret - weights.preferredMaxFret) * weights.highFretPenalty;
   }
 
-  // Span penalty (guitar hand comfortable span <= 4 frets; wider gets progressively expensive)
   const comfortableSpan = avgFret >= 7 ? 5 : 4;
   if (span > comfortableSpan) {
     cost += 14 + (span - comfortableSpan) * weights.extremeStretchPenalty;
@@ -46,16 +75,15 @@ function scoreSliceCombo(combo, weights) {
     cost += span * weights.spanWeight;
   }
 
-  // Check if barre is required (4+ fretted notes or 3+ sharing minFret)
   const minFretCount = frets.filter((f) => f === minFret).length;
   const needsBarre =
-    (nonOpen.length >= 5) ||
+    nonOpen.length >= 5 ||
     (nonOpen.length >= 3 && minFretCount >= 2 && combo.length >= 4);
   if (needsBarre) {
     cost += weights.barrePenalty;
   }
 
-  // Encourage natural string-pitch ordering (lower pitch on higher string index)
+  // Encourage natural string-pitch ordering (lower pitch on thicker string)
   for (let i = 0; i < combo.length; i++) {
     for (let j = i + 1; j < combo.length; j++) {
       const a = combo[i];
@@ -66,20 +94,13 @@ function scoreSliceCombo(combo, weights) {
     }
   }
 
-  // Hand anchor position (0 if all open, else mean fretted position)
   const handPos = frets.length ? (minFret + maxFret) / 2 : 1.5;
-
   return { cost, handPos, minFret, maxFret, span, needsBarre };
 }
 
-/**
- * Enumerate valid non-overlapping string assignments for a slice of simultaneous notes.
- */
-function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
-  // Sort low-to-high pitch; limit to max 6 strings
+function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights, chordAnchorSet) {
   let notes = [...sliceNotes].sort((a, b) => a.midi - b.midi);
   if (notes.length > 6) {
-    // Keep lowest bass, highest melody, and strongest inner voices
     const bass = notes[0];
     const treble = notes[notes.length - 1];
     const middle = notes
@@ -89,7 +110,6 @@ function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
     notes = [bass, ...middle, treble].sort((a, b) => a.midi - b.midi);
   }
 
-  // Build candidates per note (folding extreme out-of-range pitches into guitar range)
   const perNoteCands = notes.map((n) => {
     const fittedMidi = fitMidiToGuitarRange(n.midi, openMidis, maxFret);
     let cands = getCandidatePositionsForMidi(fittedMidi, openMidis, maxFret);
@@ -106,7 +126,7 @@ function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
   function backtrack(idx) {
     if (combos.length > 260) return;
     if (idx === perNoteCands.length) {
-      const scored = scoreSliceCombo(current, weights);
+      const scored = scoreSliceCombo(current, weights, chordAnchorSet);
       combos.push({
         assignments: current.map((x) => ({ ...x })),
         ...scored,
@@ -115,7 +135,6 @@ function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
     }
 
     const { note, cands } = perNoteCands[idx];
-    // Order candidates by fret proximity to keep search focused
     for (let i = 0; i < cands.length; i++) {
       const { string, fret } = cands[i];
       if (usedStrings[string]) continue;
@@ -129,7 +148,6 @@ function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
 
   backtrack(0);
 
-  // Fallback if all notes collided on strings (e.g. two notes only playable on low E): drop colliding secondary note
   if (!combos.length) {
     const fallbackAssign = [];
     const taken = new Set();
@@ -143,7 +161,7 @@ function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
     if (fallbackAssign.length) {
       combos.push({
         assignments: fallbackAssign,
-        ...scoreSliceCombo(fallbackAssign, weights),
+        ...scoreSliceCombo(fallbackAssign, weights, chordAnchorSet),
       });
     }
   }
@@ -152,11 +170,6 @@ function enumerateSliceStates(sliceNotes, openMidis, maxFret, weights) {
   return combos.slice(0, MAX_STATES_PER_SLICE);
 }
 
-/**
- * Solve optimal fretboard fingering across an entire sequence of quantized notes using Viterbi DP.
- * @param {Array} notes - Quantized notes with totalStep, startTime, duration, midi
- * @param {{ tuningId?: string, capo?: number, maxFret?: number, tier?: 'beginner'|'intermediate'|'master', allowTechniques?: boolean }} options
- */
 export function optimizeFretboard(notes, options = {}) {
   const {
     tuningId = 'standard',
@@ -164,6 +177,7 @@ export function optimizeFretboard(notes, options = {}) {
     maxFret = 22,
     tier = 'master',
     allowTechniques = true,
+    measures = null,
   } = options;
 
   const openMidis = getEffectiveOpenMidis(tuningId, capo);
@@ -171,41 +185,45 @@ export function optimizeFretboard(notes, options = {}) {
     return { notes: [], slices: [], openMidis };
   }
 
+  const chordAnchors = buildChordAnchorMap(measures, capo, tier === 'beginner');
+
   const weights =
     tier === 'beginner'
       ? {
           openBonus: 1.4,
+          chordAnchorBonus: 2.8,
           fretHeightWeight: 0.72,
           preferredMaxFret: 4,
           highFretPenalty: 5.5,
           spanWeight: 1.25,
           extremeStretchPenalty: 12.0,
           barrePenalty: 12.0,
-          shiftWeight: 1.15,
+          shiftWeight: 1.2,
         }
       : tier === 'intermediate'
       ? {
-          openBonus: 0.75,
+          openBonus: 0.8,
+          chordAnchorBonus: 2.3,
           fretHeightWeight: 0.36,
           preferredMaxFret: 9,
           highFretPenalty: 2.5,
           spanWeight: 0.85,
           extremeStretchPenalty: 8.5,
           barrePenalty: 2.2,
-          shiftWeight: 0.85,
+          shiftWeight: 0.9,
         }
       : {
-          openBonus: 0.45,
+          openBonus: 0.5,
+          chordAnchorBonus: 1.9,
           fretHeightWeight: 0.16,
           preferredMaxFret: 15,
           highFretPenalty: 0.8,
           spanWeight: 0.65,
           extremeStretchPenalty: 6.0,
           barrePenalty: 0.6,
-          shiftWeight: 0.7,
+          shiftWeight: 0.75,
         };
 
-  // Group notes into chronological simultaneous slices by totalStep (or 35ms bucket if no totalStep)
   const sliceMap = new Map();
   for (const n of notes) {
     const key = n.totalStep != null ? n.totalStep : Math.round(n.startTime * 28);
@@ -216,7 +234,9 @@ export function optimizeFretboard(notes, options = {}) {
 
   const sliceStates = orderedKeys.map((k) => {
     const sNotes = sliceMap.get(k);
-    const states = enumerateSliceStates(sNotes, openMidis, maxFret, weights);
+    const mIdx = sNotes[0].measureIndex;
+    const anchorSet = mIdx != null ? chordAnchors.get(mIdx) : null;
+    const states = enumerateSliceStates(sNotes, openMidis, maxFret, weights, anchorSet);
     return {
       key: k,
       startTime: sNotes[0].startTime,
@@ -224,7 +244,6 @@ export function optimizeFretboard(notes, options = {}) {
     };
   });
 
-  // Viterbi forward pass
   const T = sliceStates.length;
   const dp = new Array(T);
   const back = new Array(T);
@@ -261,7 +280,6 @@ export function optimizeFretboard(notes, options = {}) {
     }
   }
 
-  // Backtrack best state per slice
   const chosenStates = new Array(T);
   let lastBest = 0;
   for (let j = 1; j < dp[T - 1].length; j++) {
@@ -272,7 +290,6 @@ export function optimizeFretboard(notes, options = {}) {
     chosenStates[t] = back[t + 1][chosenStates[t + 1]];
   }
 
-  // Flatten into final fretted note list and slice metadata
   const frettedNotes = [];
   const resolvedSlices = [];
   const lastNoteOnString = new Array(6).fill(null);
@@ -287,7 +304,7 @@ export function optimizeFretboard(notes, options = {}) {
       let bendSemitones = 0;
 
       if (allowTechniques) {
-        if ((item.note.maxBendSemitones || 0) >= 0.72 && item.fret >= 2) {
+        if ((item.note.maxBendSemitones || 0) >= 0.78 && item.fret >= 2) {
           technique = 'b';
           bendSemitones = Math.min(2, Math.round(item.note.maxBendSemitones * 2) / 2);
         } else {

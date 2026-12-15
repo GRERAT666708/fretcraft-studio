@@ -231,13 +231,14 @@ export function generateThreeTierArrangements(quantized, options = {}) {
   const { tuningId = 'standard', capo = 0 } = options;
   const openMidis = getEffectiveOpenMidis(tuningId, capo);
 
-  // 1. Master (faithful full transcription)
+  // 1. Master (faithful full transcription anchored to chord shapes)
   const masterFretted = optimizeFretboard(quantized.notes, {
     tuningId,
     capo,
     maxFret: 22,
     tier: 'master',
     allowTechniques: true,
+    measures: quantized.measures,
   });
 
   // 2. Intermediate (comfortable mid-neck, balanced harmony + melody)
@@ -248,6 +249,7 @@ export function generateThreeTierArrangements(quantized, options = {}) {
     maxFret: 12,
     tier: 'intermediate',
     allowTechniques: true,
+    measures: quantized.measures,
   });
 
   // 3. Beginner (open position 0-4, simplified rhythm & no barre)
@@ -258,6 +260,7 @@ export function generateThreeTierArrangements(quantized, options = {}) {
     maxFret: 5,
     tier: 'beginner',
     allowTechniques: false,
+    measures: quantized.measures,
   });
 
   function packArrangement(tierId, fretted) {

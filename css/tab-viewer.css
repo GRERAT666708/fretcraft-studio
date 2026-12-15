@@ -1,12 +1,79 @@
 /* ==========================================================================
-   Interactive SVG 6-String Tablature Canvas
+   Guitar Pro / Songsterr-Grade Interactive SVG 6-String Tablature Canvas (v3)
+   Default: High-Contrast Paper-White Sheet Music (toggleable to Dark Studio)
    ========================================================================== */
+
+.tab-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.tab-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  margin-bottom: 10px;
+}
+
+.tab-editor-bar.is-idle {
+  background: var(--bg-input);
+  border-color: var(--border-subtle);
+  padding: 6px 12px;
+}
+
+.editor-idle-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.editor-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.editor-note-badge {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent-bright);
+  font-family: var(--font-mono);
+}
+
+.editor-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fb-btn.danger {
+  border-color: rgba(244, 63, 94, 0.5);
+  color: #fda4af;
+}
+
+.fb-btn.danger:hover {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fff;
+}
 
 .tab-canvas {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 8px 4px;
+  padding: 6px 2px;
 }
 
 .tab-empty-state {
@@ -17,14 +84,325 @@
   border-radius: var(--radius-md);
 }
 
-.tab-system-wrap {
+/* ==========================================================================
+   PAPER-WHITE SHEET THEME (DEFAULT — Guitar Pro / Songsterr Clarity)
+   ========================================================================== */
+.tab-canvas[data-sheet-theme="light"] .tab-system-wrap {
+  background: #fcfbf8;
+  border: 1px solid #d6d3cb;
+  border-radius: var(--radius-md);
+  padding: 12px 10px 8px;
+  overflow-x: auto;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-string-line {
+  stroke: #94a3b8;
+  stroke-width: 1.15;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-beat-guide {
+  stroke: rgba(148, 163, 184, 0.28);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  pointer-events: none;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-barline {
+  stroke: #475569;
+  stroke-width: 1.35;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-barline-strong {
+  stroke: #0f172a;
+  stroke-width: 2.4;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-tuning-lbl {
+  fill: #475569;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-clef-char {
+  fill: #b45309;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-measure-num {
+  fill: #64748b;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-chord-sym {
+  fill: #b45309;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-stem {
+  stroke: #334155;
+  stroke-width: 1.45;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-beam {
+  stroke: #1e293b;
+  stroke-width: 3.2;
+  stroke-linecap: butt;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-flag {
+  fill: none;
+  stroke: #1e293b;
+  stroke-width: 1.8;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-strum-arrow line,
+.tab-canvas[data-sheet-theme="light"] .tab-strum-arrow polyline {
+  fill: none;
+  stroke: #d97706;
+  stroke-width: 1.4;
+  opacity: 0.78;
+}
+
+/* Clean paper-knockout numerals without clunky dark boxes */
+.tab-canvas[data-sheet-theme="light"] .tab-note-bg {
+  fill: #fcfbf8;
+  stroke: transparent;
+  stroke-width: 1.4;
+  transition: all 0.1s ease;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-note-num {
+  fill: #0f172a;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-note.is-barre .tab-note-bg {
+  fill: #fff1f2;
+  stroke: rgba(225, 29, 72, 0.55);
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-note:hover .tab-note-bg {
+  fill: #fef3c7;
+  stroke: #d97706;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-note.is-selected .tab-note-bg {
+  fill: #dbeafe;
+  stroke: #2563eb;
+  stroke-width: 2;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-note.is-active .tab-note-bg {
+  fill: #f59e0b;
+  stroke: #b45309;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-note.is-active .tab-note-num {
+  fill: #0b0e14;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-tech-lbl {
+  fill: #0284c7;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-playhead {
+  stroke: #ea580c;
+  stroke-width: 2.2;
+  pointer-events: none;
+}
+
+.tab-canvas[data-sheet-theme="light"] .tab-diff-badge.beginner rect {
+  fill: #dcfce7;
+  stroke: #16a34a;
+}
+.tab-canvas[data-sheet-theme="light"] .tab-diff-badge.beginner text {
+  fill: #15803d;
+}
+.tab-canvas[data-sheet-theme="light"] .tab-diff-badge.intermediate rect {
+  fill: #fef3c7;
+  stroke: #d97706;
+}
+.tab-canvas[data-sheet-theme="light"] .tab-diff-badge.intermediate text {
+  fill: #b45309;
+}
+.tab-canvas[data-sheet-theme="light"] .tab-diff-badge.master rect {
+  fill: #ffe4e6;
+  stroke: #e11d48;
+}
+.tab-canvas[data-sheet-theme="light"] .tab-diff-badge.master text {
+  fill: #be123c;
+}
+
+/* ==========================================================================
+   DARK STUDIO SHEET THEME (Toggleable)
+   ========================================================================== */
+.tab-canvas[data-sheet-theme="dark"] .tab-system-wrap {
   background: #0e131d;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 10px 8px 6px;
+  padding: 12px 10px 8px;
   overflow-x: auto;
 }
 
+.tab-canvas[data-sheet-theme="dark"] .tab-string-line {
+  stroke: rgba(148, 163, 184, 0.34);
+  stroke-width: 1.15;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-beat-guide {
+  stroke: rgba(148, 163, 184, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  pointer-events: none;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-barline {
+  stroke: rgba(148, 163, 184, 0.5);
+  stroke-width: 1.3;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-barline-strong {
+  stroke: rgba(226, 232, 240, 0.82);
+  stroke-width: 2.3;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-tuning-lbl {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-clef-char {
+  fill: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-measure-num {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-chord-sym {
+  fill: var(--accent-bright);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-stem {
+  stroke: rgba(148, 163, 184, 0.55);
+  stroke-width: 1.4;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-beam {
+  stroke: rgba(203, 213, 225, 0.72);
+  stroke-width: 3.1;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-flag {
+  fill: none;
+  stroke: rgba(203, 213, 225, 0.72);
+  stroke-width: 1.8;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-strum-arrow line,
+.tab-canvas[data-sheet-theme="dark"] .tab-strum-arrow polyline {
+  fill: none;
+  stroke: #fbbf24;
+  stroke-width: 1.3;
+  opacity: 0.7;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note-bg {
+  fill: #0e131d;
+  stroke: transparent;
+  stroke-width: 1.4;
+  transition: all 0.1s ease;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note-num {
+  fill: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note.is-barre .tab-note-bg {
+  fill: #2c1824;
+  stroke: rgba(244, 63, 94, 0.65);
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note:hover .tab-note-bg {
+  fill: #25324a;
+  stroke: var(--accent);
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note.is-selected .tab-note-bg {
+  fill: #1e3a5f;
+  stroke: #38bdf8;
+  stroke-width: 2;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note.is-active .tab-note-bg {
+  fill: var(--accent);
+  stroke: #fef3c7;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-note.is-active .tab-note-num {
+  fill: #0b0e14;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-tech-lbl {
+  fill: #38bdf8;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-playhead {
+  stroke: var(--accent-bright);
+  stroke-width: 2.2;
+  pointer-events: none;
+}
+
+.tab-canvas[data-sheet-theme="dark"] .tab-diff-badge.beginner rect {
+  fill: rgba(34, 197, 94, 0.16);
+  stroke: rgba(34, 197, 94, 0.55);
+}
+.tab-canvas[data-sheet-theme="dark"] .tab-diff-badge.beginner text {
+  fill: #4ade80;
+}
+.tab-canvas[data-sheet-theme="dark"] .tab-diff-badge.intermediate rect {
+  fill: rgba(245, 158, 11, 0.16);
+  stroke: rgba(245, 158, 11, 0.55);
+}
+.tab-canvas[data-sheet-theme="dark"] .tab-diff-badge.intermediate text {
+  fill: #fbbf24;
+}
+.tab-canvas[data-sheet-theme="dark"] .tab-diff-badge.master rect {
+  fill: rgba(244, 63, 94, 0.18);
+  stroke: rgba(244, 63, 94, 0.55);
+}
+.tab-canvas[data-sheet-theme="dark"] .tab-diff-badge.master text {
+  fill: #fb7185;
+}
+
+/* Shared SVG rules */
 .tab-svg {
   width: 100%;
   height: auto;
@@ -32,146 +410,26 @@
   user-select: none;
 }
 
-.tab-string-line {
-  stroke: rgba(148, 163, 184, 0.32);
-  stroke-width: 1.1;
-}
-
-.tab-barline {
-  stroke: rgba(148, 163, 184, 0.48);
-  stroke-width: 1.25;
-}
-
-.tab-barline-strong {
-  stroke: rgba(226, 232, 240, 0.8);
-  stroke-width: 2.2;
-}
-
-.tab-tuning-lbl {
-  fill: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.tab-clef-char {
-  fill: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 14px;
-  font-weight: 800;
-  opacity: 0.85;
-}
-
 .tab-measure-hit {
   fill: transparent;
   cursor: pointer;
-  transition: fill 0.12s ease;
 }
 
 .tab-measure-hit:hover {
   fill: rgba(245, 158, 11, 0.05);
 }
 
-.tab-measure-num {
-  fill: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-
-.tab-chord-sym {
-  fill: var(--accent-bright);
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-}
-
-.tab-diff-badge rect {
-  stroke-width: 0.8;
-}
-
-.tab-diff-badge text {
-  font-size: 9.5px;
-  font-weight: 700;
-}
-
-.tab-diff-badge.beginner rect {
-  fill: rgba(34, 197, 94, 0.16);
-  stroke: rgba(34, 197, 94, 0.55);
-}
-.tab-diff-badge.beginner text {
-  fill: #4ade80;
-}
-
-.tab-diff-badge.intermediate rect {
-  fill: rgba(245, 158, 11, 0.16);
-  stroke: rgba(245, 158, 11, 0.55);
-}
-.tab-diff-badge.intermediate text {
-  fill: #fbbf24;
-}
-
-.tab-diff-badge.master rect {
-  fill: rgba(244, 63, 94, 0.18);
-  stroke: rgba(244, 63, 94, 0.55);
-}
-.tab-diff-badge.master text {
-  fill: #fb7185;
-}
-
-.tab-stem {
-  stroke: rgba(148, 163, 184, 0.45);
-  stroke-width: 1.2;
-}
-
 .tab-note {
   cursor: pointer;
 }
 
-.tab-note-bg {
-  fill: #182235;
-  stroke: rgba(148, 163, 184, 0.25);
-  stroke-width: 0.8;
-  transition: all 0.1s ease;
+.tab-diff-badge rect {
+  stroke-width: 1;
 }
 
-.tab-note-num {
-  fill: #f8fafc;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+.tab-diff-badge text {
+  font-size: 10px;
   font-weight: 700;
-}
-
-.tab-note.is-barre .tab-note-bg {
-  fill: #2c1c28;
-  stroke: rgba(244, 63, 94, 0.65);
-}
-
-.tab-note:hover .tab-note-bg {
-  fill: #2b3a55;
-  stroke: var(--accent);
-}
-
-.tab-note.is-active .tab-note-bg {
-  fill: var(--accent);
-  stroke: #fef3c7;
-}
-
-.tab-note.is-active .tab-note-num {
-  fill: #0b0e14;
-}
-
-.tab-tech-lbl {
-  fill: #38bdf8;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 700;
-}
-
-.tab-playhead {
-  stroke: var(--accent-bright);
-  stroke-width: 2;
-  pointer-events: none;
-  filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.8));
 }
 
 .tab-legend {

@@ -1,11 +1,11 @@
 /**
- * Local Spotify Basic Pitch (TensorFlow.js) Polyphonic Transcription Engine
- * Runs 100% locally from ./vendor/tf.min.js and ./models/basic-pitch/model.json
- * Model verified signature:
- *   Input : input_2:0   [-1, 43844, 1]
- *   Output: Identity:0   (contour) [-1, 172, 264]
- *           Identity_1:0 (note)    [-1, 172, 88]
- *           Identity_2:0 (onset)   [-1, 172, 88]
+ * Local Spotify Basic Pitch (TensorFlow.js) Polyphonic Transcription Engine (High-Accuracy v3)
+ * Enhancements for Guitar Accuracy:
+ * - Clean neural onset peak decoding (eliminates ringing-string over-segmentation)
+ * - Same-pitch minimum inter-onset refractory window (85ms)
+ * - Multi-harmonic overtone ghost suppression (+12, +19, +24 semitones)
+ * - Semitone fret-buzz bleed cluster pruning
+ * - Krumhansl-Schmuckler musical key detection & soft out-of-key ghost filtering
  */
 
 const SAMPLE_RATE = 22050;
@@ -13,7 +13,7 @@ const AUDIO_N_SAMPLES = 43844;
 const FFT_HOP = 256;
 const FRAMES_PER_WINDOW = 172;
 const OVERLAP_FRAMES = 30;
-const HALF_OVERLAP_FRAMES = 15; // 15 trimmed on each side -> 142 kept frames per window
+const HALF_OVERLAP_FRAMES = 15;
 const KEPT_FRAMES_PER_WINDOW = FRAMES_PER_WINDOW - OVERLAP_FRAMES; // 142
 const OVERLAP_SAMPLES = OVERLAP_FRAMES * FFT_HOP; // 7680
 const HALF_OVERLAP_SAMPLES = HALF_OVERLAP_FRAMES * FFT_HOP; // 3840
@@ -22,6 +22,13 @@ const HOP_SAMPLES = AUDIO_N_SAMPLES - OVERLAP_SAMPLES; // 36164
 const MIDI_OFFSET = 21; // A0
 const NUM_PITCH_BINS = 88;
 const CONTOUR_BINS_PER_SEMITONE = 3;
+
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+// Krumhansl-Schmuckler tonal hierarchy profiles
+const KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+const MAJOR_SCALE_PCS = new Set([0, 2, 4, 5, 7, 9, 11]);
+const MINOR_SCALE_PCS = new Set([0, 2, 3, 5, 7, 8, 10, 11]); // includes harmonic minor leading tone
 
 let cachedModel = null;
 let modelLoadPromise = null;
@@ -34,10 +41,6 @@ export function isBasicPitchRuntimeAvailable() {
   return typeof window !== 'undefined' && typeof window.tf !== 'undefined';
 }
 
-/**
- * Load and cache the local Basic Pitch TF.js GraphModel
- * @param {string} modelUrl
- */
 export async function loadBasicPitchModel(modelUrl = './models/basic-pitch/model.json') {
   if (cachedModel) return cachedModel;
   if (!isBasicPitchRuntimeAvailable()) {
@@ -49,7 +52,6 @@ export async function loadBasicPitchModel(modelUrl = './models/basic-pitch/model
       try {
         await tf.ready();
       } catch {
-        // Fallback to CPU backend if WebGL fails
         await tf.setBackend('cpu');
         await tf.ready();
       }
@@ -64,9 +66,6 @@ export async function loadBasicPitchModel(modelUrl = './models/basic-pitch/model
   return modelLoadPromise;
 }
 
-/**
- * Drift-free conversion from unwrapped Basic Pitch frame index to seconds.
- */
 function unwrappedFrameToSec(frameIdx) {
   const winIdx = Math.floor(frameIdx / KEPT_FRAMES_PER_WINDOW);
   const rem = frameIdx - winIdx * KEPT_FRAMES_PER_WINDOW;
@@ -74,33 +73,142 @@ function unwrappedFrameToSec(frameIdx) {
 }
 
 /**
- * Run Basic Pitch windowed neural inference on 22050Hz mono Float32Array.
- * @param {Float32Array} samples22k
- * @param {object} [options]
- * @param {(pct: number, stage: string) => void} [onProgress]
+ * Detect the song's musical key (Major / Minor) via Krumhansl-Schmuckler pitch-class correlation.
  */
+export function detectMusicalKey(notes) {
+  if (!notes || notes.length < 4) {
+    return { root: 0, mode: 'major', label: 'C 大调', scalePcs: MAJOR_SCALE_PCS, confidence: 0 };
+  }
+
+  const hist = new Float32Array(12);
+  for (const n of notes) {
+    const pc = ((Math.round(n.midi) % 12) + 12) % 12;
+    const w = (n.velocity || 0.75) * Math.min(1.8, Math.max(0.2, n.duration || 0.35));
+    hist[pc] += w;
+  }
+
+  const meanH = hist.reduce((a, b) => a + b, 0) / 12;
+  let best = { root: 0, mode: 'major', score: -Infinity };
+
+  for (let root = 0; root < 12; root++) {
+    for (const mode of ['major', 'minor']) {
+      const prof = mode === 'major' ? KS_MAJOR : KS_MINOR;
+      const meanP = prof.reduce((a, b) => a + b, 0) / 12;
+      let num = 0, denH = 0, denP = 0;
+      for (let i = 0; i < 12; i++) {
+        const dh = hist[(root + i) % 12] - meanH;
+        const dp = prof[i] - meanP;
+        num += dh * dp;
+        denH += dh * dh;
+        denP += dp * dp;
+      }
+      const corr = denH > 0 && denP > 0 ? num / Math.sqrt(denH * denP) : 0;
+      if (corr > best.score) {
+        best = { root, mode, score: corr };
+      }
+    }
+  }
+
+  const baseSet = best.mode === 'major' ? MAJOR_SCALE_PCS : MINOR_SCALE_PCS;
+  const scalePcs = new Set(Array.from(baseSet, (iv) => (best.root + iv) % 12));
+  return {
+    root: best.root,
+    mode: best.mode,
+    label: `${NOTE_NAMES[best.root]} ${best.mode === 'major' ? '大调' : '小调'}`,
+    scalePcs,
+    confidence: Math.max(0, Math.min(1, best.score)),
+  };
+}
+
+/**
+ * Guitar-specific post-processing filter stack (shared between Basic Pitch and DSP engines):
+ * 1. Same-pitch refractory dedup (85ms)
+ * 2. Harmonic overtone ghost suppression (+12, +19, +24 semitones)
+ * 3. Semitone fret-buzz bleed pruning
+ * 4. Soft out-of-key ultra-weak ghost note removal
+ */
+export function cleanGuitarNoteEvents(notes) {
+  if (!notes || !notes.length) return [];
+
+  const sorted = [...notes].sort((a, b) => a.startTime - b.startTime || a.midi - b.midi);
+
+  // 1. Same-pitch refractory window (85ms): prevents vibrating-string double triggers
+  const deduped = [];
+  for (const note of sorted) {
+    const prev = deduped.findLast((x) => x.midi === note.midi);
+    if (prev && note.startTime - prev.startTime < 0.085) {
+      if (note.velocity > prev.velocity) {
+        prev.velocity = note.velocity;
+        prev.endTime = Math.max(prev.endTime, note.endTime);
+        prev.duration = prev.endTime - prev.startTime;
+      }
+      continue;
+    }
+    deduped.push({ ...note });
+  }
+
+  // 2. Multi-harmonic overtone ghost suppression (+12 octave, +19 3rd harmonic, +24 4th harmonic)
+  const noOvertones = deduped.filter((n) => {
+    const isOvertoneGhost = deduped.some((other) => {
+      if (other === n) return false;
+      const diff = n.midi - other.midi;
+      const dt = Math.abs(other.startTime - n.startTime);
+      if (dt > 0.06) return false;
+      if (diff === 12) {
+        return other.velocity > n.velocity * 1.24 && n.velocity < 0.84;
+      }
+      if (diff === 19 || diff === 24 || diff === 28) {
+        return other.velocity > n.velocity * 1.15 && n.velocity < 0.86;
+      }
+      return false;
+    });
+    return !isOvertoneGhost;
+  });
+
+  // 3. Semitone bleed cluster pruning (within 48ms & 1 semitone apart)
+  const noSemitoneBleed = noOvertones.filter((n) => {
+    const hasStrongerNeighbor = noOvertones.some(
+      (other) =>
+        other !== n &&
+        Math.abs(other.startTime - n.startTime) <= 0.048 &&
+        Math.abs(other.midi - n.midi) === 1 &&
+        other.velocity > n.velocity * 1.24
+    );
+    return !hasStrongerNeighbor;
+  });
+
+  // 4. Musical key estimation + gentle pruning of ultra-weak short out-of-key ghost blips
+  const key = detectMusicalKey(noSemitoneBleed);
+  if (key.confidence >= 0.58) {
+    return noSemitoneBleed.filter((n) => {
+      const pc = ((Math.round(n.midi) % 12) + 12) % 12;
+      if (key.scalePcs.has(pc)) return true;
+      // Keep strong or sustained chromatic/accidental notes; drop faint short ghost blips
+      return n.velocity >= 0.54 || n.duration >= 0.22;
+    });
+  }
+
+  return noSemitoneBleed;
+}
+
 export async function transcribeWithBasicPitch(samples22k, options = {}, onProgress = () => {}) {
   const {
     modelUrl = './models/basic-pitch/model.json',
-    onsetThreshold = 0.45,
-    frameThreshold = 0.28,
+    onsetThreshold = 0.5,
+    frameThreshold = 0.3,
     minNoteLenFrames = 5,
-    minMidi = 38, // D2 (Drop D lowest string)
-    maxMidi = 88, // E6 (24th fret high E)
-    inferOnsets = true,
+    minMidi = 38,
+    maxMidi = 88,
+    inferOnsets = false,
   } = options;
 
   onProgress(5, '正在加载本地 Basic Pitch 神经网络模型...');
   const model = await loadBasicPitchModel(modelUrl);
   const tf = window.tf;
 
-  // Pad front with HALF_OVERLAP_SAMPLES zeros so frame 15 aligns to t = 0
   const paddedLen = samples22k.length + HALF_OVERLAP_SAMPLES;
   const numWindows = Math.max(1, Math.ceil((paddedLen - OVERLAP_SAMPLES) / HOP_SAMPLES));
-  const totalPadded = Math.max(
-    AUDIO_N_SAMPLES,
-    (numWindows - 1) * HOP_SAMPLES + AUDIO_N_SAMPLES
-  );
+  const totalPadded = Math.max(AUDIO_N_SAMPLES, (numWindows - 1) * HOP_SAMPLES + AUDIO_N_SAMPLES);
   const padded = new Float32Array(totalPadded);
   padded.set(samples22k, HALF_OVERLAP_SAMPLES);
 
@@ -114,38 +222,56 @@ export async function transcribeWithBasicPitch(samples22k, options = {}, onProgr
     const slice = padded.subarray(start, start + AUDIO_N_SAMPLES);
 
     const inputTensor = tf.tensor3d(slice, [1, AUDIO_N_SAMPLES, 1], 'float32');
-    let outputs;
-    try {
-      outputs = await model.executeAsync(
-        { 'input_2:0': inputTensor },
-        ['Identity:0', 'Identity_1:0', 'Identity_2:0']
-      );
-    } catch {
-      // Fallback generic execution & shape matching
-      outputs = await model.executeAsync(inputTensor);
+    // Resolve exact output tensor names from model.outputs so note (Identity_1) & onset (Identity_2) NEVER swap!
+    const modelOutNames = (model.outputs || []).map((o) => o.name);
+    const contourName = modelOutNames.find((n) => n === 'Identity:0' || n === 'Identity' || n.includes('contour'));
+    const noteName = modelOutNames.find((n) => n === 'Identity_1:0' || n === 'Identity_1' || n.includes('note'));
+    const onsetName = modelOutNames.find((n) => n === 'Identity_2:0' || n === 'Identity_2' || n.includes('onset'));
+
+    let contourT, noteT, onsetT;
+    let outList;
+    if (contourName && noteName && onsetName) {
+      const res = await model.executeAsync(inputTensor, [contourName, noteName, onsetName]);
+      outList = Array.isArray(res) ? res : [res];
+      [contourT, noteT, onsetT] = outList;
+    } else {
+      const res = await model.executeAsync(inputTensor);
+      outList = Array.isArray(res) ? res : [res];
+      contourT = outList.find((t) => t.shape[t.shape.length - 1] === 264) || outList[0];
+      const rem = outList.filter((t) => t !== contourT);
+      // Sustained `note` frames always have higher mean activation than sparse `onset` spikes
+      const [d0, d1] = await Promise.all([rem[0].data(), rem[1].data()]);
+      let s0 = 0, s1 = 0;
+      for (let k = 0; k < d0.length; k++) { s0 += d0[k]; s1 += d1[k]; }
+      if (s0 >= s1) {
+        noteT = rem[0];
+        onsetT = rem[1];
+      } else {
+        noteT = rem[1];
+        onsetT = rem[0];
+      }
     }
     inputTensor.dispose();
 
-    const outList = Array.isArray(outputs) ? outputs : [outputs];
-    // Identify contour (last dim 264), note (Identity_1, dim 88), onset (Identity_2, dim 88)
-    let contourT, noteT, onsetT;
-    if (outList.length === 3 && outList[0].shape[2] === 264) {
-      [contourT, noteT, onsetT] = outList;
-    } else {
-      contourT = outList.find((t) => t.shape[t.shape.length - 1] === 264) || outList[0];
-      const rem = outList.filter((t) => t !== contourT);
-      noteT = rem[0];
-      onsetT = rem[1];
-    }
-
-    const [contourData, noteData, onsetData] = await Promise.all([
+    let [contourData, noteData, onsetData] = await Promise.all([
       contourT.data(),
       noteT.data(),
       onsetT.data(),
     ]);
     outList.forEach((t) => t.dispose());
 
-    // Unwrap interior [15, 15 + 142) frames from this 172-frame window
+    // Final mathematical invariant guard: note activation density must exceed sparse onset impulses
+    let noteSum = 0, onsetSum = 0;
+    for (let k = 0; k < noteData.length; k++) {
+      noteSum += noteData[k];
+      onsetSum += onsetData[k];
+    }
+    if (onsetSum > noteSum * 1.35) {
+      const tmp = noteData;
+      noteData = onsetData;
+      onsetData = tmp;
+    }
+
     const startF = HALF_OVERLAP_FRAMES;
     const endF = FRAMES_PER_WINDOW - HALF_OVERLAP_FRAMES;
     for (let f = startF; f < endF; f++) {
@@ -162,7 +288,7 @@ export async function transcribeWithBasicPitch(samples22k, options = {}, onProgr
     await yieldToMain();
   }
 
-  onProgress(92, '正在解码复音音符与弯音轨迹...');
+  onProgress(92, '正在解码音符并执行泛音/串扰去噪...');
   await yieldToMain();
 
   const notes = outputToNotesPoly(allFrames, allOnsets, allContours, {
@@ -174,19 +300,17 @@ export async function transcribeWithBasicPitch(samples22k, options = {}, onProgr
     inferOnsets,
   });
 
-  onProgress(100, `AI 扒谱完成，共识别 ${notes.length} 个音符`);
+  const detectedKey = detectMusicalKey(notes);
+  onProgress(100, `AI 扒谱完成（${detectedKey.label} · ${notes.length} 个精准音符）`);
   return {
     engine: 'basic-pitch',
     notes,
+    detectedKey,
     frameCount: allFrames.length,
   };
 }
 
-/**
- * Blend neural onset probabilities with local frame-activation rising edges
- * (matches Spotify basic-pitch getInferredOnsets logic).
- */
-function buildInferredOnsets(frames, onsets, nDiff = 2) {
+function buildGentleInferredOnsets(frames, onsets, nDiff = 2) {
   const numFrames = frames.length;
   const inferred = new Array(numFrames);
   let maxDiff = 1e-6;
@@ -217,26 +341,23 @@ function buildInferredOnsets(frames, onsets, nDiff = 2) {
     const oRow = onsets[t];
     const dRow = diffs[t];
     for (let p = 0; p < NUM_PITCH_BINS; p++) {
-      out[p] = Math.max(oRow[p], dRow[p] * scale * 0.72);
+      // Gentle 0.42 weight avoids re-triggering ringing string harmonics
+      out[p] = Math.max(oRow[p], dRow[p] * scale * 0.42);
     }
     inferred[t] = out;
   }
   return inferred;
 }
 
-/**
- * Convert Basic Pitch frame/onset/contour matrices into polyphonic note events
- * with pitch bend detection and guitar-range filtering.
- */
 export function outputToNotesPoly(frames, onsets, contours, options = {}) {
   const {
-    onsetThreshold = 0.45,
-    frameThreshold = 0.28,
+    onsetThreshold = 0.5,
+    frameThreshold = 0.3,
     minNoteLenFrames = 5,
     minMidi = 38,
     maxMidi = 88,
-    inferOnsets = true,
-    energyTol = 11,
+    inferOnsets = false,
+    energyTol = 7,
   } = options;
 
   const numFrames = frames.length;
@@ -245,35 +366,69 @@ export function outputToNotesPoly(frames, onsets, contours, options = {}) {
   const minPitchBin = Math.max(0, minMidi - MIDI_OFFSET);
   const maxPitchBin = Math.min(NUM_PITCH_BINS - 1, maxMidi - MIDI_OFFSET);
 
-  // Clone remaining energy so consumed notes do not double-trigger
   const remaining = frames.map((row) => new Float32Array(row));
-  const effOnsets = inferOnsets ? buildInferredOnsets(frames, onsets) : onsets;
+  const effOnsets = inferOnsets ? buildGentleInferredOnsets(frames, onsets) : onsets;
 
-  // Find local onset maxima across time for each pitch bin
+  // Find strict local onset peaks across a +/- 2 frame neighborhood (reduces duplicate peaks)
   const onsetPeaks = [];
   for (let t = 1; t < numFrames - 1; t++) {
     const prev = effOnsets[t - 1];
     const cur = effOnsets[t];
     const next = effOnsets[t + 1];
+    const prev2 = t >= 2 ? effOnsets[t - 2] : null;
+    const next2 = t + 2 < numFrames ? effOnsets[t + 2] : null;
     for (let p = minPitchBin; p <= maxPitchBin; p++) {
       const val = cur[p];
-      if (val >= onsetThreshold && val >= prev[p] && val > next[p]) {
+      if (
+        val >= onsetThreshold &&
+        val >= prev[p] &&
+        val > next[p] &&
+        (!prev2 || val >= prev2[p]) &&
+        (!next2 || val >= next2[p])
+      ) {
         onsetPeaks.push({ t, p, strength: val });
       }
     }
   }
 
-  // Sort reverse-time (Spotify Basic Pitch canonical greedy decoding order)
   onsetPeaks.sort((a, b) => b.t - a.t || b.strength - a.strength);
 
   const rawNotes = [];
 
   for (const peak of onsetPeaks) {
-    const { t: noteStart, p: freqIdx } = peak;
+    const { t: noteStart, p: freqIdx, strength } = peak;
     if (noteStart >= numFrames - 1) continue;
 
+    // Sustain-continuation gate: reject false onset bleed on strings that are ALREADY ringing steadily
+    // (when another string is plucked, broadband transients slightly excite the onset head on sustaining notes)
+    if (noteStart >= 3) {
+      let minBefore = 1.0;
+      const bFrom = Math.max(0, noteStart - 4);
+      for (let bt = bFrom; bt < noteStart; bt++) {
+        if (frames[bt][freqIdx] < minBefore) minBefore = frames[bt][freqIdx];
+      }
+      let peakAfter = 0;
+      const aTo = Math.min(numFrames - 1, noteStart + 3);
+      for (let at = noteStart; at <= aTo; at++) {
+        if (frames[at][freqIdx] > peakAfter) peakAfter = frames[at][freqIdx];
+      }
+      const alreadyRinging = minBefore >= Math.max(0.42, frameThreshold * 1.45);
+      const noFreshJump = peakAfter - minBefore < 0.14;
+      if (alreadyRinging && noFreshJump && strength < 0.86) {
+        continue;
+      }
+    }
+
+    // Require actual pitch activation near the onset to reject pure percussive pick clicks
+    const onsetEnergy = Math.max(
+      remaining[noteStart][freqIdx],
+      remaining[Math.min(numFrames - 1, noteStart + 1)][freqIdx],
+      remaining[Math.min(numFrames - 1, noteStart + 2)][freqIdx]
+    );
+    if (onsetEnergy < frameThreshold * 0.88) continue;
+
     let i = noteStart + 1;
-    let k = 0; // consecutive low-energy frames
+    let k = 0;
     while (i < numFrames - 1 && k < energyTol) {
       if (remaining[i][freqIdx] < frameThreshold) {
         k++;
@@ -286,7 +441,6 @@ export function outputToNotesPoly(frames, onsets, contours, options = {}) {
 
     if (i - noteStart < minNoteLenFrames) continue;
 
-    // Compute average amplitude and zero out consumed activation (including +/-1 semitone bleed)
     let ampSum = 0;
     let maxAmp = 0;
     for (let f = noteStart; f < i; f++) {
@@ -294,27 +448,26 @@ export function outputToNotesPoly(frames, onsets, contours, options = {}) {
       ampSum += a;
       if (a > maxAmp) maxAmp = a;
       remaining[f][freqIdx] = 0;
-      if (freqIdx > 0 && remaining[f][freqIdx - 1] < a * 0.65) {
+      if (freqIdx > 0 && remaining[f][freqIdx - 1] < a * 0.72) {
         remaining[f][freqIdx - 1] = 0;
       }
-      if (freqIdx < NUM_PITCH_BINS - 1 && remaining[f][freqIdx + 1] < a * 0.65) {
+      if (freqIdx < NUM_PITCH_BINS - 1 && remaining[f][freqIdx + 1] < a * 0.72) {
         remaining[f][freqIdx + 1] = 0;
       }
     }
 
     const avgAmp = ampSum / Math.max(1, i - noteStart);
-    if (maxAmp < frameThreshold * 1.08) continue;
+    if (maxAmp < frameThreshold * 1.15) continue;
 
     rawNotes.push({
       startFrame: noteStart,
       endFrame: i,
       midi: freqIdx + MIDI_OFFSET,
-      velocity: Math.min(1, Math.max(0.25, avgAmp * 1.25)),
+      velocity: Math.min(1, Math.max(0.28, (avgAmp * 0.7 + strength * 0.5) * 1.1)),
     });
   }
 
-  // Extract pitch bends from contours and map frames -> seconds
-  const notes = rawNotes.map((n) => {
+  const timedNotes = rawNotes.map((n) => {
     const maxBendSemitones = contours
       ? estimateMaxPitchBendSemitones(contours, n.startFrame, n.endFrame, n.midi)
       : 0;
@@ -324,38 +477,19 @@ export function outputToNotesPoly(frames, onsets, contours, options = {}) {
       midi: n.midi,
       startTime,
       endTime,
-      duration: Math.max(0.05, endTime - startTime),
+      duration: Math.max(0.06, endTime - startTime),
       velocity: n.velocity,
       maxBendSemitones,
     };
   });
 
-  // Sort chronologically, then low-to-high pitch
-  notes.sort((a, b) => a.startTime - b.startTime || a.midi - b.midi);
-
-  // Deduplicate near-simultaneous identical MIDI notes (< 45ms apart)
-  const deduped = [];
-  for (const note of notes) {
-    const prev = deduped.findLast((x) => x.midi === note.midi);
-    if (prev && note.startTime - prev.startTime < 0.045) {
-      if (note.velocity > prev.velocity) {
-        prev.velocity = note.velocity;
-        prev.endTime = Math.max(prev.endTime, note.endTime);
-        prev.duration = prev.endTime - prev.startTime;
-      }
-      continue;
-    }
-    deduped.push(note);
-  }
-
-  // Remove quiet octave-harmonic ghosts triggered simultaneously with strong fundamentals
-  return suppressOctaveGhosts(deduped);
+  return cleanGuitarNoteEvents(timedNotes);
 }
 
 function estimateMaxPitchBendSemitones(contours, startFrame, endFrame, midi) {
   if (!contours || !contours.length) return 0;
   const centerBin = (midi - MIDI_OFFSET) * CONTOUR_BINS_PER_SEMITONE + 1;
-  const searchRadius = 6; // +/- 2 semitones
+  const searchRadius = 6;
   let maxDevBins = 0;
 
   const from = Math.min(contours.length - 1, startFrame + 1);
@@ -373,25 +507,10 @@ function estimateMaxPitchBendSemitones(contours, startFrame, endFrame, midi) {
         bestBin = b;
       }
     }
-    if (bestVal > 0.35) {
-      const dev = bestBin - centerBin; // upward guitar bend is positive
+    if (bestVal > 0.42) {
+      const dev = bestBin - centerBin;
       if (dev > maxDevBins) maxDevBins = dev;
     }
   }
   return maxDevBins / CONTOUR_BINS_PER_SEMITONE;
-}
-
-function suppressOctaveGhosts(notes) {
-  return notes.filter((n) => {
-    // Check if there's a much stronger note 12 or 19 semitones below at the exact same onset
-    const hasStrongerFundamental = notes.some(
-      (other) =>
-        other !== n &&
-        Math.abs(other.startTime - n.startTime) < 0.03 &&
-        (n.midi - other.midi === 12 || n.midi - other.midi === 19) &&
-        other.velocity > n.velocity * 1.48 &&
-        n.velocity < 0.42
-    );
-    return !hasStrongerFundamental;
-  });
 }

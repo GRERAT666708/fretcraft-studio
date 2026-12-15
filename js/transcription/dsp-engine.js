@@ -4,6 +4,7 @@
  */
 
 import { fftRadix2 } from '../audio/preprocessor.js';
+import { cleanGuitarNoteEvents, detectMusicalKey } from './basic-pitch-engine.js';
 
 const SAMPLE_RATE = 22050;
 const FFT_SIZE = 4096;
@@ -172,11 +173,14 @@ export async function transcribeWithDSP(samples22k, options = {}, onProgress = (
   }
 
   cleaned.sort((a, b) => a.startTime - b.startTime || a.midi - b.midi);
-  onProgress(100, `DSP 极速扒谱完成，共识别 ${cleaned.length} 个音符`);
+  const refined = cleanGuitarNoteEvents(cleaned);
+  const detectedKey = detectMusicalKey(refined);
+  onProgress(100, `DSP 极速扒谱完成（${detectedKey.label} · ${refined.length} 个音符）`);
 
   return {
     engine: 'dsp',
-    notes: cleaned,
+    notes: refined,
+    detectedKey,
     frameCount: numFrames,
   };
 }

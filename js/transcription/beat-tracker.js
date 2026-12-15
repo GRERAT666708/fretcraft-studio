@@ -1,7 +1,8 @@
 /**
- * Beat Tracker, BPM Estimator & Measure Quantizer
- * Estimates tempo via onset autocorrelation with perceptual prior, aligns downbeats,
- * and quantizes continuous note events onto a structured 16th-note musical grid.
+ * Beat Tracker, Strum Coalescer & Anti-Drift Measure Quantizer (v3)
+ * - Coalesces naturally strummed chords (notes within 52ms across strings) into unified beats
+ * - Estimates BPM via onset autocorrelation with perceptual prior
+ * - Quantizes with gentle per-measure phase tracking to prevent cumulative beat drift
  */
 
 export const TIME_SIGNATURES = {
@@ -11,15 +12,54 @@ export const TIME_SIGNATURES = {
 };
 
 /**
- * Estimate BPM from transcribed note onsets (64..176 BPM).
- * @param {Array<{ startTime: number, velocity?: number }>} notes
- * @param {number} durationSec
- * @returns {number} Integer BPM
+ * Coalesce notes strummed across multiple strings within 52ms into a single onset cluster
+ * so real guitar strums don't fragment across adjacent 16th-note columns.
  */
+export function coalesceStrummedNotes(rawNotes, maxStrumWindowSec = 0.052) {
+  if (!rawNotes || rawNotes.length < 2) return rawNotes || [];
+  const sorted = [...rawNotes].sort((a, b) => a.startTime - b.startTime || a.midi - b.midi);
+  const result = [];
+  let cluster = [sorted[0]];
+
+  const flushCluster = () => {
+    if (cluster.length === 1) {
+      result.push({ ...cluster[0] });
+      return;
+    }
+    // Check if distinct pitches -> align to cluster anchor onset
+    const pitches = new Set(cluster.map((n) => n.midi));
+    if (pitches.size === cluster.length) {
+      const anchor = cluster[0].startTime;
+      for (const n of cluster) {
+        result.push({
+          ...n,
+          rawStartTime: n.startTime,
+          startTime: anchor,
+        });
+      }
+    } else {
+      for (const n of cluster) result.push({ ...n });
+    }
+  };
+
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i];
+    const head = cluster[0];
+    const samePitchInCluster = cluster.some((x) => x.midi === cur.midi);
+    if (!samePitchInCluster && cur.startTime - head.startTime <= maxStrumWindowSec && cluster.length < 6) {
+      cluster.push(cur);
+    } else {
+      flushCluster();
+      cluster = [cur];
+    }
+  }
+  flushCluster();
+  return result;
+}
+
 export function estimateBPM(notes, durationSec = 10) {
   if (!notes || notes.length < 4) return 108;
 
-  // Build 10ms resolution onset impulse envelope
   const dt = 0.01;
   const maxT = Math.max(durationSec, notes[notes.length - 1].startTime + 0.5);
   const len = Math.min(36000, Math.ceil(maxT / dt));
@@ -53,7 +93,6 @@ export function estimateBPM(notes, durationSec = 10) {
       if (i + barLag < len) corrBar += env[i] * env[i + barLag];
     }
 
-    // Gaussian perceptual tempo prior peaking at ~112 BPM (sigma = 36)
     const prior = Math.exp(-0.5 * Math.pow((bpm - 112) / 36, 2));
     const score = (corrBeat * 1.0 + corrHalf * 0.35 + corrBar * 0.45) * (0.45 + 0.55 * prior);
     if (score > bestScore) {
@@ -65,20 +104,16 @@ export function estimateBPM(notes, durationSec = 10) {
   return bestBpm;
 }
 
-/**
- * Find downbeat time offset that maximizes onset alignment with the beat grid.
- */
 function estimatePhaseOffset(notes, bpm) {
   if (!notes || !notes.length) return 0;
   const firstTime = notes[0].startTime;
-  const stepSec = 60 / bpm / 4; // 16th-note grid
+  const stepSec = 60 / bpm / 4;
   const beatSec = 60 / bpm;
 
-  // Test candidate offsets around first note onset modulo one beat
   let bestOffset = Math.max(0, firstTime % beatSec);
   let bestScore = -1;
 
-  const numCandidates = 40;
+  const numCandidates = 48;
   for (let c = 0; c < numCandidates; c++) {
     const offset = (c / numCandidates) * beatSec;
     let score = 0;
@@ -88,7 +123,7 @@ function estimatePhaseOffset(notes, bpm) {
       const distStep = Math.abs(rel - Math.round(rel / stepSec) * stepSec);
       const distBeat = Math.abs(rel - Math.round(rel / beatSec) * beatSec);
       const w = n.velocity || 0.7;
-      if (distBeat < 0.045) score += w * 2.2;
+      if (distBeat < 0.045) score += w * 2.4;
       else if (distStep < 0.035) score += w * 1.0;
     }
     if (score > bestScore) {
@@ -97,7 +132,6 @@ function estimatePhaseOffset(notes, bpm) {
     }
   }
 
-  // Prefer starting near the very first note if within 0.25s
   if (firstTime < beatSec && Math.abs(bestOffset - firstTime) < 0.08) {
     return firstTime;
   }
@@ -105,12 +139,7 @@ function estimatePhaseOffset(notes, bpm) {
 }
 
 /**
- * Quantize raw notes into beats & measures.
- * Supports optional clipStartSec / clipEndSec so range-trimmed transcriptions
- * start at Measure #1 while preserving exact timestamps in the original media timeline.
- * @param {Array} rawNotes
- * @param {number} durationSec
- * @param {{ bpm?: number|null, timeSignature?: string, clipStartSec?: number, clipEndSec?: number }} [options]
+ * Quantize raw notes into beats & measures with strum coalescing & gentle local phase drift correction.
  */
 export function quantizeToMeasures(rawNotes, durationSec, options = {}) {
   const tsKey = TIME_SIGNATURES[options.timeSignature] ? options.timeSignature : '4/4';
@@ -119,8 +148,10 @@ export function quantizeToMeasures(rawNotes, durationSec, options = {}) {
   const clipEndSec = options.clipEndSec && options.clipEndSec > clipStartSec ? options.clipEndSec : durationSec;
   const clipDuration = Math.max(0.5, clipEndSec - clipStartSec);
 
-  // Shift notes to clip-relative time for accurate BPM & phase estimation
-  const relNotes = rawNotes.map((n) => ({
+  // Coalesce naturally strummed guitar chords before grid snapping
+  const coalesced = coalesceStrummedNotes(rawNotes, 0.052);
+
+  const relNotes = coalesced.map((n) => ({
     ...n,
     _relStart: Math.max(0, n.startTime - clipStartSec),
   }));
@@ -140,26 +171,35 @@ export function quantizeToMeasures(rawNotes, durationSec, options = {}) {
     bpm
   );
   const firstRelTime = relNotes.length ? relNotes[0]._relStart : 0;
-  // Anchor measure 0 so the first note falls on or near beat 1 of measure 0
   const relOrigin =
     firstRelTime > 0.05
       ? Math.max(0, firstRelTime - ((firstRelTime - phaseOffset + measureSec) % beatSec))
       : phaseOffset;
   const gridOrigin = clipStartSec + relOrigin;
 
-  const quantizedNotes = rawNotes.map((n, idx) => {
-    const relStart = Math.max(0, n.startTime - gridOrigin);
-    const totalStep = Math.max(0, Math.round(relStart / stepSec));
+  // Gently track local phase drift so human tempo rubato doesn't shift later bars off-beat
+  let runningDrift = 0;
+  const quantizedNotes = coalesced.map((n, idx) => {
+    const adjStart = n.startTime - runningDrift;
+    const relStart = Math.max(0, adjStart - gridOrigin);
+    const exactStep = relStart / stepSec;
+    const totalStep = Math.max(0, Math.round(exactStep));
+    const errSec = (exactStep - totalStep) * stepSec;
+    // Gently pull drift by 12% on strong beat hits (bounded within +/- 65ms)
+    if (totalStep % ts.stepsPerBeat === 0 && Math.abs(errSec) < stepSec * 0.42) {
+      runningDrift = Math.max(-0.065, Math.min(0.065, runningDrift + errSec * 0.12));
+    }
+
     const measureIndex = Math.floor(totalStep / ts.stepsPerMeasure);
     const stepInMeasure = totalStep % ts.stepsPerMeasure;
     const durationSteps = Math.max(1, Math.min(ts.stepsPerMeasure, Math.round((n.duration || stepSec) / stepSec)));
     const qStartTime = gridOrigin + totalStep * stepSec;
-    const qDuration = Math.max(stepSec * 0.8, durationSteps * stepSec);
+    const qDuration = Math.max(stepSec * 0.85, durationSteps * stepSec);
 
     return {
       id: `n_${idx}`,
       midi: n.midi,
-      rawStartTime: n.startTime,
+      rawStartTime: n.rawStartTime ?? n.startTime,
       startTime: qStartTime,
       duration: qDuration,
       endTime: qStartTime + qDuration,
@@ -172,7 +212,7 @@ export function quantizeToMeasures(rawNotes, durationSec, options = {}) {
     };
   });
 
-  // Deduplicate exact same (totalStep, midi) collisions after quantization
+  // Deduplicate exact same (totalStep, midi) collisions
   const seen = new Map();
   const deduped = [];
   for (const qn of quantizedNotes) {
