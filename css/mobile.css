@@ -1,0 +1,919 @@
+/* ==========================================================================
+   FretCraft Studio v4 — Song Library Drawer, 4-Stem Mixer Console,
+   Music Stand Focus Mode & Mobile/Tablet Portrait Touch Ergonomics
+   ========================================================================== */
+
+/* Topbar Library Count Pill */
+.lib-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.autosave-pill {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-panel-elevated);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   1. Slide-Over Local Song Library Drawer
+   ========================================================================== */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.drawer-backdrop.is-open {
+  opacity: 1;
+}
+
+.library-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 94vw);
+  z-index: 100;
+  background: #ffffff;
+  border-left: 1px solid var(--border-subtle);
+  box-shadow: -16px 0 42px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  transition: transform 0.24s cubic-bezier(0.2, 0.85, 0.25, 1);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.library-drawer.is-open {
+  transform: translateX(0);
+}
+
+.lib-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lib-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.lib-sub {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.btn-icon-only {
+  padding: 6px;
+  min-width: 32px;
+  justify-content: center;
+}
+
+.lib-actions-row {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 12px 18px 10px;
+}
+
+.lib-actions-row .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  font-size: 12px;
+  padding: 7px 10px;
+}
+
+.lib-prefs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 18px;
+  background: var(--bg-panel-elevated);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.lib-pref-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.lib-pref-toggle input {
+  accent-color: var(--accent);
+}
+
+.lib-autosave-hint {
+  font-size: 11px;
+  color: var(--tier-beginner);
+  font-weight: 600;
+}
+
+.lib-filter-row {
+  display: flex;
+  gap: 8px;
+  padding: 10px 18px;
+}
+
+.lib-search {
+  flex: 1 1 auto;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #faf9f6;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.lib-search:focus {
+  border-color: var(--accent);
+  background: #ffffff;
+}
+
+.lib-toast {
+  margin: 0 18px 8px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  background: #fff7ed;
+  border: 1px solid rgba(200, 90, 23, 0.28);
+  color: #9a3412;
+}
+
+.lib-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lib-empty {
+  text-align: center;
+  padding: 36px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel-elevated);
+}
+
+.lib-empty-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.lib-empty-sub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.lib-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  padding: 11px 12px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.lib-card:hover {
+  border-color: rgba(200, 90, 23, 0.35);
+  box-shadow: var(--shadow-xs);
+}
+
+.lib-card.is-current {
+  border-color: rgba(200, 90, 23, 0.55);
+  background: #fffcf8;
+}
+
+.lib-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.lib-star-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.lib-star-btn:hover {
+  background: var(--bg-panel-elevated);
+  color: var(--accent);
+}
+
+.lib-star-btn.is-fav {
+  color: #d97706;
+}
+
+.lib-card-title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.lib-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  word-break: break-word;
+}
+
+.lib-cur-dot {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.lib-card-meta {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lib-card-bottom {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lib-card-date {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.lib-card-btns {
+  display: flex;
+  gap: 5px;
+}
+
+/* ==========================================================================
+   2. 4-Stem Separation & Interactive Mixer Console
+   ========================================================================== */
+.stem-panel-host {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stem-collapsed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.stem-collapsed-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.stem-badge-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.stem-collapsed-text {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.stem-console {
+  border-radius: var(--radius-md);
+  background: #fbfaf7;
+  border: 1px solid var(--border-subtle);
+  padding: 14px 16px;
+}
+
+.stem-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.stem-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stem-console-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.stem-scope-pill {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.stem-engine-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stem-engine-pills {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  background: #f1efe9;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+}
+
+.stem-engine-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.stem-cache-note {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.stem-guardrail {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: #fffbeb;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  color: #92400e;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stem-progress-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+}
+
+.stem-progress-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.stem-fallback-note {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: #f0f9ff;
+  border: 1px solid rgba(2, 132, 199, 0.25);
+  color: #075985;
+  font-size: 12px;
+}
+
+.stem-results-wrap {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stem-results-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.stem-done-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.stem-tracks-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stem-track-card {
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px 11px;
+  transition: all 0.15s ease;
+}
+
+.stem-track-card.is-solo {
+  border-color: rgba(200, 90, 23, 0.55);
+  box-shadow: 0 3px 10px rgba(200, 90, 23, 0.08);
+}
+
+.stem-track-card.is-muted {
+  opacity: 0.62;
+}
+
+.stem-track-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.stem-track-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.stem-color-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.stem-track-eff {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stem-track-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stem-sm-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stem-sm-btn.is-solo-on {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+.stem-sm-btn.is-mute-on {
+  background: #be123c;
+  border-color: #be123c;
+  color: #ffffff;
+}
+
+.stem-vol-slider {
+  flex: 1 1 auto;
+  min-width: 48px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   3. Music Stand Focus Mode (谱架专注模式 + Screen Wake Lock)
+   ========================================================================== */
+.stand-exit-bar {
+  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 55;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.stand-title-meta {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stand-wake-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--tier-beginner-bg);
+  color: var(--tier-beginner);
+  flex-shrink: 0;
+}
+
+body.music-stand-mode .stand-exit-bar {
+  display: flex;
+}
+
+body.music-stand-mode .topbar,
+body.music-stand-mode #importPanel,
+body.music-stand-mode #mediaPanel,
+body.music-stand-mode #difficultyDashboard,
+body.music-stand-mode .transport-bar,
+body.music-stand-mode .chord-strip,
+body.music-stand-mode .export-bar,
+body.music-stand-mode .tier-switcher-bar {
+  display: none !important;
+}
+
+body.music-stand-mode .app-shell {
+  padding-top: 8px;
+  padding-left: 10px;
+  padding-right: 10px;
+  max-width: 100%;
+}
+
+body.music-stand-mode #workbenchPanel {
+  padding: 12px;
+  border-radius: var(--radius-md);
+}
+
+/* ==========================================================================
+   4. Waveform Touch A/B Quick Bar & Mobile/Tablet Portrait Polish
+   ========================================================================== */
+.waveform-canvas {
+  touch-action: none;
+}
+
+.waveform-touch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.waveform-ab-pins {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sticky-speed-cycle {
+  display: none;
+}
+
+/* Tablet Portrait & Small Laptop (<= 960px) */
+@media (max-width: 960px) {
+  .stem-tracks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Mobile & Tablet Portrait Deep Touch Mode (<= 768px) */
+@media (max-width: 768px) {
+  .app-shell {
+    padding: 12px 10px 24px;
+    gap: 12px;
+  }
+
+  .panel {
+    padding: 14px 12px;
+    border-radius: var(--radius-md);
+  }
+
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .topbar-right {
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .topbar-right > * {
+    flex-shrink: 0;
+  }
+
+  .btn,
+  .fb-btn,
+  .preset-btn,
+  .select-ctrl {
+    min-height: 36px;
+  }
+
+  .preset-pills {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .preset-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .tier-switcher-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tier-segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .tier-tab-btn {
+    padding: 8px 6px;
+  }
+
+  .tier-tab-btn small {
+    display: none;
+  }
+
+  /* Compact Fretboard on Portrait */
+  .fretboard-card {
+    padding: 10px 10px 8px;
+  }
+
+  .fretboard-card.is-pinned {
+    top: 6px;
+  }
+
+  .fb-legend-inline,
+  .fretboard-hint {
+    display: none;
+  }
+
+  .fb-svg {
+    min-width: 620px;
+  }
+
+  /* TAB Canvas & Touch Floating Editor Sheet */
+  .tab-canvas[data-sheet-theme="light"] .tab-system-wrap,
+  .tab-canvas[data-sheet-theme="dark"] .tab-system-wrap {
+    padding: 10px 6px 8px;
+  }
+
+  .tab-editor-bar:not(.is-idle) {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(108px + env(safe-area-inset-bottom, 0px));
+    z-index: 65;
+    margin-bottom: 0;
+    background: rgba(255, 251, 245, 0.96);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.14);
+    border-color: rgba(200, 90, 23, 0.45);
+  }
+
+  /* Compact 2-Row Frosted Sticky Bottom Player Bar (Row 1: Play + Stop + Scrubber + Time; Row 2: Mode + Tier + Speed + Stand) */
+  .sticky-player-bar {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 9px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    gap: 8px 6px;
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    grid-template-areas:
+      "play stop center"
+      "mode right right";
+    align-items: center;
+  }
+
+  .sticky-left {
+    display: contents;
+  }
+
+  #stickyPlayBtn {
+    grid-area: play;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  #stickyStopBtn {
+    grid-area: stop;
+    padding: 6px 8px;
+  }
+
+  #stickyModeGroup {
+    grid-area: mode;
+    justify-self: start;
+  }
+
+  .sticky-center {
+    grid-area: center;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .sticky-center .time-readout {
+    min-width: auto;
+    font-size: 10.5px;
+    padding: 3px 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .sticky-right {
+    grid-area: right;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .sticky-vol {
+    display: none;
+  }
+
+  .sticky-speed-cycle {
+    display: inline-flex;
+    padding: 4px 7px;
+    font-size: 11px;
+    min-height: 30px;
+  }
+
+  #stickyStandBtn {
+    padding: 4px 7px;
+    font-size: 11px;
+    min-height: 30px;
+  }
+
+  .sticky-mini-pills {
+    padding: 2px;
+    gap: 1px;
+  }
+
+  .sticky-pill-btn {
+    padding: 5px 6.5px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  body.has-sticky-player .app-shell {
+    padding-bottom: calc(122px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 540px) {
+  .stem-tracks-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dropzone {
+    padding: 20px 14px;
+    min-height: 150px;
+  }
+
+  .demo-card-wrap {
+    gap: 5px;
+  }
+
+  .demo-audition-btn {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+}
+
+@media print {
+  .stand-exit-bar,
+  .library-drawer,
+  .drawer-backdrop,
+  .stem-panel-host,
+  .waveform-touch-bar {
+    display: none !important;
+  }
+}

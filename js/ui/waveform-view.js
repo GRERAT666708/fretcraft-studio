@@ -16,6 +16,7 @@ export class WaveformView {
     this.loopEnd = null;
 
     this._isDragging = false;
+    this._dragMode = 'new'; // 'new' | 'handleA' | 'handleB'
     this._dragStartTime = 0;
     this._dragMoved = false;
 
@@ -24,6 +25,20 @@ export class WaveformView {
       requestAnimationFrame(() => this.render());
     });
     this._resizeObserver.observe(canvas);
+  }
+
+  _hitTestHandle(clientX) {
+    if (this.loopStart == null || this.loopEnd == null || !this.duration) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const x1 = (this.loopStart / this.duration) * rect.width;
+    const x2 = (this.loopEnd / this.duration) * rect.width;
+    const hitRadius = 22;
+    const d1 = Math.abs(x - x1);
+    const d2 = Math.abs(x - x2);
+    if (d1 <= hitRadius && d1 <= d2) return 'handleA';
+    if (d2 <= hitRadius) return 'handleB';
+    return null;
   }
 
   _bindEvents() {
@@ -36,15 +51,37 @@ export class WaveformView {
     this.canvas.addEventListener('pointerdown', (e) => {
       if (!this.duration) return;
       this.canvas.setPointerCapture(e.pointerId);
+      const hit = this._hitTestHandle(e.clientX);
       this._isDragging = true;
-      this._dragMoved = false;
+      this._dragMode = hit || 'new';
+      this._dragMoved = Boolean(hit);
       this._dragStartTime = getTimeAtEvent(e);
     });
 
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this._isDragging || !this.duration) return;
+      if (!this.duration) return;
+      if (!this._isDragging) {
+        const hit = this._hitTestHandle(e.clientX);
+        this.canvas.style.cursor = hit ? 'ew-resize' : 'crosshair';
+        return;
+      }
       const t = getTimeAtEvent(e);
-      if (Math.abs(t - this._dragStartTime) > this.duration * 0.015) {
+      if (this._dragMode === 'handleA') {
+        const other = this.loopEnd ?? this.duration;
+        this.loopStart = Math.min(t, other - 0.3);
+        if (t > other - 0.3) {
+          this.loopStart = other - 0.3;
+        }
+        this.loopStart = Math.max(0, this.loopStart);
+        this._dragMoved = true;
+        this.render();
+      } else if (this._dragMode === 'handleB') {
+        const other = this.loopStart ?? 0;
+        this.loopEnd = Math.max(t, other + 0.3);
+        this.loopEnd = Math.min(this.duration, this.loopEnd);
+        this._dragMoved = true;
+        this.render();
+      } else if (Math.abs(t - this._dragStartTime) > this.duration * 0.015) {
         this._dragMoved = true;
         this.loopStart = Math.min(this._dragStartTime, t);
         this.loopEnd = Math.max(this._dragStartTime, t);
@@ -56,13 +93,19 @@ export class WaveformView {
       if (!this._isDragging || !this.duration) return;
       this._isDragging = false;
       const t = getTimeAtEvent(e);
-      if (this._dragMoved && this.loopEnd - this.loopStart > 0.3) {
+      if (this._dragMoved && this.loopStart != null && this.loopEnd != null && this.loopEnd - this.loopStart > 0.3) {
         this.onLoopChange(this.loopStart, this.loopEnd);
-      } else {
+      } else if (this._dragMode === 'new') {
         this.currentTime = t;
         this.onSeek(t);
       }
+      this._dragMode = 'new';
       this.render();
+    });
+
+    this.canvas.addEventListener('pointercancel', () => {
+      this._isDragging = false;
+      this._dragMode = 'new';
     });
 
     // Double click clears A-B loop
@@ -72,6 +115,25 @@ export class WaveformView {
       this.onLoopChange(null, null);
       this.render();
     });
+  }
+
+  /**
+   * Touch-friendly helper to pin point A or B directly at the current playhead time
+   */
+  setLoopEndpoint(which, timeSec = this.currentTime) {
+    if (!this.duration) return;
+    const t = Math.max(0, Math.min(this.duration, timeSec));
+    if (which === 'a') {
+      const end = this.loopEnd != null && this.loopEnd > t + 0.4 ? this.loopEnd : Math.min(this.duration, t + Math.min(12, this.duration * 0.35));
+      this.loopStart = Math.min(t, Math.max(0, end - 0.4));
+      this.loopEnd = Math.max(this.loopStart + 0.4, end);
+    } else {
+      const start = this.loopStart != null && this.loopStart < t - 0.4 ? this.loopStart : Math.max(0, t - Math.min(12, this.duration * 0.35));
+      this.loopStart = Math.max(0, start);
+      this.loopEnd = Math.max(this.loopStart + 0.4, t);
+    }
+    this.onLoopChange(this.loopStart, this.loopEnd);
+    this.render();
   }
 
   setData(peaks, duration) {
@@ -122,20 +184,35 @@ export class WaveformView {
     ctx.lineTo(w, h / 2);
     ctx.stroke();
 
-    // A-B Loop highlight
+    // A-B Loop highlight + Tactile Touch Handles
     if (this.loopStart != null && this.loopEnd != null && this.duration > 0) {
       const x1 = (this.loopStart / this.duration) * w;
       const x2 = (this.loopEnd / this.duration) * w;
-      ctx.fillStyle = 'rgba(200, 90, 23, 0.12)';
+      ctx.fillStyle = 'rgba(200, 90, 23, 0.13)';
       ctx.fillRect(x1, 0, x2 - x1, h);
-      ctx.strokeStyle = 'rgba(200, 90, 23, 0.8)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(200, 90, 23, 0.88)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x1, 0);
       ctx.lineTo(x1, h);
       ctx.moveTo(x2, 0);
       ctx.lineTo(x2, h);
       ctx.stroke();
+
+      // Tactile draggable pill badges for A & B handles
+      const drawHandle = (hx, label) => {
+        const clampedX = Math.max(10, Math.min(w - 10, hx));
+        ctx.fillStyle = '#c85a17';
+        ctx.beginPath();
+        ctx.roundRect(clampedX - 9, 2, 18, 17, 5);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 10px ui-monospace, SFMono-Regular, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, clampedX, 14);
+      };
+      drawHandle(x1, 'A');
+      drawHandle(x2, 'B');
     }
 
     if (this.peaks && this.peaks.length) {

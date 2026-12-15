@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="FretCraft Studio — 纯前端吉他视频智能扒谱与难度分级工具，浏览器本地自动分离视频音频、AI 复音转谱并生成入门/中等/大师三档可演奏吉他谱。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2314171f'/%3E%3Ccircle cx='32' cy='34' r='13' fill='none' stroke='%23d97706' stroke-width='4'/%3E%3Cline x1='26' y1='10' x2='26' y2='54' stroke='%23f5e6d3' stroke-width='2.2'/%3E%3Cline x1='32' y1='10' x2='32' y2='54' stroke='%23f5e6d3' stroke-width='2.2'/%3E%3Cline x1='38' y1='10' x2='38' y2='54' stroke='%23f5e6d3' stroke-width='2.2'/%3E%3C/svg%3E" />
   <title>FretCraft Studio — 吉他视频智能扒谱与难度分级工作台</title>
@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./css/components.css" />
   <link rel="stylesheet" href="./css/tab-viewer.css" />
   <link rel="stylesheet" href="./css/fretboard.css" />
+  <link rel="stylesheet" href="./css/mobile.css" />
   <link rel="stylesheet" href="./css/print.css" />
 </head>
 <body>
@@ -39,6 +40,16 @@
           <span class="engine-dot" id="engineDot"></span>
           <span id="engineStatusText">正在初始化本地 AI 模型...</span>
         </div>
+        <span class="autosave-pill hidden" id="autosavePill">已自动保存</span>
+        <button type="button" class="btn" id="openLibraryBtn" title="打开本地我的曲库与工程管理">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          我的曲库
+          <span class="lib-count-badge" id="libraryCountBadge">0</span>
+        </button>
+        <button type="button" class="btn hidden" id="musicStandTopBtn" title="进入纯净谱架专注模式（自动保持屏幕常亮）">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          谱架模式
+        </button>
         <button type="button" class="btn hidden" id="toggleImportBtn">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span id="toggleImportText">收起导入区</span>
@@ -49,6 +60,18 @@
         </button>
       </div>
     </header>
+
+    <!-- Music Stand Focus Mode Sticky Header (Visible only in Music Stand Mode) -->
+    <div class="stand-exit-bar" id="standExitBar" role="region" aria-label="谱架专注模式控制条">
+      <div class="stand-title-meta">
+        <span id="standTrackTitle">谱架专注模式</span>
+        <span class="stand-wake-pill hidden" id="standWakeBadge">屏幕常亮中</span>
+      </div>
+      <div class="transport-group">
+        <button type="button" class="fb-btn" id="standToggleFbBtn">折叠指板</button>
+        <button type="button" class="btn btn-primary" id="exitMusicStandBtn">退出谱架模式</button>
+      </div>
+    </div>
 
     <!-- Error Banner -->
     <div class="error-banner hidden" id="errorBanner" role="alert"></div>
@@ -189,8 +212,18 @@
             <span id="preprocessMetaInfo">--</span>
           </div>
           <canvas id="waveformCanvas" class="waveform-canvas"></canvas>
+          <div class="waveform-touch-bar">
+            <div class="waveform-ab-pins">
+              <button type="button" class="fb-btn" id="pinLoopABtn" title="将当前播放位置设为选区起点 A">设起点 A</button>
+              <button type="button" class="fb-btn" id="pinLoopBBtn" title="将当前播放位置设为选区终点 B">设终点 B</button>
+            </div>
+            <span class="editor-idle-hint">触屏可拖动橘色 A / B 手柄精调区间</span>
+          </div>
         </div>
       </div>
+
+      <!-- Hybrid 4-Stem Separation & Interactive Mixer Console -->
+      <div id="stemMixerHost" class="stem-panel-host hidden"></div>
     </section>
 
     <!-- Main Results Workbench (Difficulty + Tier Switcher + Live Fretboard + Editorial Paper TAB) -->
@@ -328,6 +361,8 @@
       <div class="export-bar">
         <span class="ctrl-label">导出当前版本（<strong id="exportTierName" style="color: var(--text-primary)">大师版</strong>）</span>
         <div class="export-actions">
+          <button type="button" class="btn" id="exportProjectBtn">工程备份 (.fretcraft.json)</button>
+          <button type="button" class="btn" id="copyShareLinkBtn">复制分享链接</button>
           <button type="button" class="btn" id="exportWavBtn">分离音频 (.wav)</button>
           <button type="button" class="btn" id="exportAsciiBtn">ASCII 六线谱 (.txt)</button>
           <button type="button" class="btn" id="exportMidiBtn">MIDI 音轨 (.mid)</button>
@@ -372,12 +407,17 @@
         <button type="button" class="sticky-pill-btn" data-sticky-tier="intermediate">中等</button>
         <button type="button" class="sticky-pill-btn is-active" data-sticky-tier="master">大师</button>
       </div>
+      <button type="button" class="fb-btn sticky-speed-cycle" id="stickySpeedBtn" title="点击切换练习倍速">1.0x</button>
+      <button type="button" class="fb-btn" id="stickyStandBtn" title="切换谱架专注模式">谱架</button>
       <label class="sticky-vol" title="调节试听音量">
         <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
         <input type="range" id="stickyVolume" min="0" max="100" value="90" />
       </label>
     </div>
   </div>
+
+  <!-- Slide-Over Local Song Library Drawer Root -->
+  <div id="libraryDrawerRoot"></div>
 
   <!-- Local Vendored TensorFlow.js (Zero External CDN Dependency) -->
   <script src="./vendor/tf.min.js"></script>

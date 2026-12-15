@@ -67,6 +67,20 @@ export class TabRenderer {
     this.sheetTheme = 'light'; // 'light' (paper-white default) | 'dark'
     this.zoom = 1.0; // 0.85 | 1.0 | 1.2
     this.selectedNoteId = null;
+    this._lastRenderedWidth = 0;
+
+    if (typeof ResizeObserver !== 'undefined' && container) {
+      this._resizeObs = new ResizeObserver(() => {
+        if (!this.arrangement) return;
+        const w = Math.floor(this.container.clientWidth || 0);
+        if (w > 240 && Math.abs(w - this._lastRenderedWidth) > 48) {
+          requestAnimationFrame(() => {
+            if (this.arrangement) this.render(this.arrangement);
+          });
+        }
+      });
+      this._resizeObs.observe(container);
+    }
   }
 
   setSheetTheme(theme) {
@@ -144,13 +158,18 @@ export class TabRenderer {
     const measures = arrangement.measures;
     const ratings = arrangement.difficulty?.measureRatings || [];
 
-    const containerW = Math.max(380, this.container.clientWidth || 1040);
-    const svgWidth = Math.max(760, Math.min(1180, containerW - 4));
+    const containerW = Math.max(310, this.container.clientWidth || 1040);
+    this._lastRenderedWidth = Math.floor(containerW);
+    // Responsive portrait width: on phones (<760px) adapt cleanly to screen width (1-2 crisp bars per row)
+    const isNarrow = containerW < 680;
+    const svgWidth = isNarrow
+      ? Math.max(316, containerW - 8)
+      : Math.max(680, Math.min(1180, containerW - 4));
 
-    const leftMargin = 54;
-    const rightMargin = 16;
-    const usableW = svgWidth - leftMargin - rightMargin;
-    const stringGap = Math.round(21 * Math.min(1.15, this.zoom));
+    const leftMargin = isNarrow ? 44 : 54;
+    const rightMargin = isNarrow ? 10 : 16;
+    const usableW = Math.max(240, svgWidth - leftMargin - rightMargin);
+    const stringGap = Math.round((isNarrow ? 22 : 21) * Math.min(1.15, this.zoom));
     const staffTop = 58;
     const staffHeight = stringGap * 5;
     const stemTop = staffTop + staffHeight + 8;
@@ -163,9 +182,14 @@ export class TabRenderer {
     for (let rIdx = 0; rIdx < packedRows.length; rIdx++) {
       const rowItems = packedRows[rIdx];
       const sumReq = rowItems.reduce((a, b) => a + b.reqW, 0);
-      // Fill full row width unless it's a sparse final row with only 1 short bar
-      const fillRatio = rIdx === packedRows.length - 1 && sumReq < usableW * 0.55 ? 1.15 : usableW / sumReq;
-      const barWidths = rowItems.map((it) => Math.min(usableW, it.reqW * fillRatio));
+      // Fill full row width cleanly; on narrow screens cap each measure inside usableW
+      const fillRatio =
+        isNarrow
+          ? usableW / Math.max(1, sumReq)
+          : rIdx === packedRows.length - 1 && sumReq < usableW * 0.55
+            ? 1.15
+            : usableW / sumReq;
+      const barWidths = rowItems.map((it) => Math.min(usableW, Math.max(140, it.reqW * fillRatio)));
       const rowTotalW = barWidths.reduce((a, b) => a + b, 0);
 
       const wrap = document.createElement('div');

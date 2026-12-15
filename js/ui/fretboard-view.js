@@ -77,9 +77,7 @@ export class FretboardView {
     });
 
     collapseBtn.addEventListener('click', () => {
-      this.isCollapsed = !this.isCollapsed;
-      body.classList.toggle('hidden', this.isCollapsed);
-      collapseBtn.textContent = this.isCollapsed ? '展开指板' : '收起';
+      this.setCollapsed(!this.isCollapsed);
     });
 
     labelBtn.addEventListener('click', () => {
@@ -88,6 +86,14 @@ export class FretboardView {
       this._lastActiveKey = '';
       if (this.arrangement) this.updateAtTime(this._lastTime || 0, false);
     });
+  }
+
+  setCollapsed(collapsed) {
+    this.isCollapsed = Boolean(collapsed);
+    const body = this.container.querySelector('#fretboardBody');
+    const collapseBtn = this.container.querySelector('#fbCollapseBtn');
+    if (body) body.classList.toggle('hidden', this.isCollapsed);
+    if (collapseBtn) collapseBtn.textContent = this.isCollapsed ? '展开指板' : '收起';
   }
 
   /**
@@ -418,7 +424,7 @@ export class FretboardView {
         : '把位：开放把位';
     }
 
-    // Update active hand-position highlight box
+    // Update active hand-position highlight box + smooth horizontal auto-scroll on mobile viewports
     const handBox = this._svgRefs.handBox;
     if (handBox) {
       if (mergedActive.length || frame.nextNotes.length) {
@@ -427,6 +433,15 @@ export class FretboardView {
         handBox.setAttribute('x', x1.toFixed(1));
         handBox.setAttribute('width', Math.max(24, x2 - x1).toFixed(1));
         handBox.style.opacity = '1';
+
+        const wrap = this.container.querySelector('#fretboardSvgWrap');
+        if (wrap && !this.isCollapsed && wrap.scrollWidth > wrap.clientWidth + 20) {
+          const centerRatio = ((x1 + x2) * 0.5) / 1080;
+          const targetLeft = Math.max(0, centerRatio * wrap.scrollWidth - wrap.clientWidth * 0.48);
+          if (Math.abs(wrap.scrollLeft - targetLeft) > 36) {
+            wrap.scrollTo({ left: targetLeft, behavior: isPlaying ? 'smooth' : 'auto' });
+          }
+        }
       } else {
         handBox.style.opacity = '0';
       }

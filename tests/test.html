@@ -38,6 +38,19 @@
     import { PlaybackController } from '../js/audio/guitar-synth.js';
     import { TabRenderer, layoutMeasureStepXs } from '../js/ui/tab-renderer.js';
     import { TabEditor } from '../js/ui/tab-editor.js';
+    import { WaveformView } from '../js/ui/waveform-view.js';
+    import {
+      saveProjectToLibrary,
+      listLibraryProjects,
+      getProjectById,
+      updateProjectMeta,
+      deleteProjectById,
+      exportProjectJsonBlob,
+      parseProjectJson,
+      encodeShareToken,
+      decodeShareToken,
+    } from '../js/storage/project-store.js';
+    import { separateStemsSpectral, mixStemsToAudioBuffer, createAudioBufferLike } from '../js/audio/stem-separator.js';
 
     const tests = [];
     const test = (name, fn) => tests.push({ name, fn });
@@ -331,6 +344,143 @@
       assert(arr.notes.length === 0, 'Note should be deleted');
       editor.undo();
       assert(arr.notes.length === 1, 'Undo should restore deleted note');
+    });
+
+    test('16. IndexedDB Song Library saves, lists, updates & deletes projects with compact WAV audio', async () => {
+      const { audioBuffer } = await generateDemoAudioBuffer('folk-beginner');
+      const raw = [
+        { midi: 48, startTime: 0.2, endTime: 0.7, duration: 0.5, velocity: 0.85 },
+        { midi: 64, startTime: 0.7, endTime: 1.2, duration: 0.5, velocity: 0.8 },
+      ];
+      const q = quantizeToMeasures(raw, 2.0, { bpm: 108 });
+      detectChordsForMeasures(q.measures);
+      const { tiers, originalDifficulty } = generateThreeTierArrangements(q);
+      const mockState = {
+        title: '__UNIT_TEST_SONG__',
+        audioBuffer,
+        duration: audioBuffer.duration,
+        rawNotes: raw,
+        quantized: q,
+        arrangements: tiers,
+        originalDifficulty,
+        activeTier: 'master',
+        tuningId: 'standard',
+        capo: 2,
+        timeSignature: '4/4',
+      };
+      const saved = await saveProjectToLibrary(mockState, { includeAudio: true });
+      assert(saved.id && saved.hasAudio && saved.audioByteLength > 1000, 'Expected compact audio stored in IndexedDB');
+
+      const list = await listLibraryProjects();
+      assert(list.some((x) => x.id === saved.id), 'Saved project missing from library listing');
+
+      await updateProjectMeta(saved.id, { favorite: true, title: '__UNIT_TEST_RENAMED__' });
+      const fetched = await getProjectById(saved.id);
+      assert(fetched.favorite === true && fetched.title === '__UNIT_TEST_RENAMED__', 'Project metadata update failed');
+      assert(fetched.arrangements.master.notes.length >= 2, 'Arrangements were not persisted');
+
+      await deleteProjectById(saved.id);
+      const gone = await getProjectById(saved.id);
+      assert(gone === null, 'Project deletion failed');
+    });
+
+    test('17. Lightweight .fretcraft.json export/import & URL Share Token round-trip accurately', async () => {
+      const raw = [
+        { midi: 48, startTime: 0.0, endTime: 0.5, duration: 0.5, velocity: 0.85 },
+        { midi: 55, startTime: 0.5, endTime: 1.0, duration: 0.5, velocity: 0.82 },
+        { midi: 60, startTime: 1.0, endTime: 1.5, duration: 0.5, velocity: 0.84 },
+      ];
+      const q = quantizeToMeasures(raw, 3.0, { bpm: 112 });
+      detectChordsForMeasures(q.measures);
+      const { tiers, originalDifficulty } = generateThreeTierArrangements(q, { tuningId: 'dropD', capo: 3 });
+      const mockState = {
+        title: 'Share & JSON Test',
+        duration: 3.0,
+        rawNotes: raw,
+        quantized: q,
+        arrangements: tiers,
+        originalDifficulty,
+        activeTier: 'intermediate',
+        tuningId: 'dropD',
+        capo: 3,
+        timeSignature: '4/4',
+      };
+
+      const jsonBlob = exportProjectJsonBlob(mockState);
+      assert(jsonBlob.size < 100 * 1024, `Expected lightweight JSON <100KB, got ${jsonBlob.size}`);
+      const parsed = parseProjectJson(await jsonBlob.text());
+      assert(parsed.title === 'Share & JSON Test' && parsed.tuningId === 'dropD' && parsed.capo === 3, 'JSON parse mismatch');
+
+      const { token, truncated } = await encodeShareToken(mockState);
+      assert(!truncated && token.length > 10, 'Invalid share token');
+      const decoded = await decodeShareToken(token);
+      assert(decoded.title === 'Share & JSON Test', 'Share title mismatch');
+      assert(decoded.tuningId === 'dropD' && decoded.capo === 3 && decoded.bpmOverride === 112, 'Share metadata mismatch');
+      assert(decoded.rawNotes.length === tiers.intermediate.notes.length, 'Share note count mismatch');
+    });
+
+    test('18. Built-in 4-Stem Spectral Separator isolates guitar, vocals, drums & bass offline', async () => {
+      const sr = 22050;
+      const len = sr * 2; // 2s synthetic stereo band mix
+      const buf = createAudioBufferLike(2, len, sr);
+      const L = buf.getChannelData(0);
+      const R = buf.getChannelData(1);
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const bass = Math.sin(2 * Math.PI * 110 * t) * 0.25; // center bass
+        const vocal = Math.sin(2 * Math.PI * 520 * t) * 0.22; // center vocal
+        const guitarL = Math.sin(2 * Math.PI * 330 * t) * 0.3; // wide panned guitar
+        const guitarR = Math.sin(2 * Math.PI * 660 * t) * 0.3;
+        const drumClick = i % 5512 < 80 ? (Math.random() * 2 - 1) * 0.5 : 0;
+        L[i] = bass + vocal + guitarL + drumClick;
+        R[i] = bass + vocal + guitarR + drumClick;
+      }
+
+      const res = await separateStemsSpectral(buf);
+      assert(res.engine === 'spectral', 'Wrong engine id');
+      for (const name of ['guitar', 'vocals', 'drums', 'bass']) {
+        const s = res.stems[name];
+        assert(s && s.length === len && s.numberOfChannels === 2, `Missing stereo stem ${name}`);
+        let energy = 0;
+        const ch0 = s.getChannelData(0);
+        for (let i = 0; i < ch0.length; i += 20) energy += ch0[i] * ch0[i];
+        assert(energy > 0.01, `Stem ${name} has near-zero energy`);
+      }
+
+      const remixed = mixStemsToAudioBuffer(res.stems, { guitar: 1, vocals: 0, drums: 0, bass: 0.5 });
+      assert(remixed && remixed.length === len, 'mixStemsToAudioBuffer failed');
+    });
+
+    test('19. Portrait responsive TabRenderer fits 360px phone width & WaveformView pins A-B touch endpoints', () => {
+      const host = document.createElement('div');
+      host.style.width = '360px';
+      document.body.appendChild(host);
+      const tr = new TabRenderer(host);
+      const raw = [
+        { midi: 48, startTime: 0, endTime: 0.4, duration: 0.4, velocity: 0.85 },
+        { midi: 55, startTime: 0.5, endTime: 0.9, duration: 0.4, velocity: 0.8 },
+        { midi: 60, startTime: 1.0, endTime: 1.4, duration: 0.4, velocity: 0.8 },
+        { midi: 64, startTime: 1.5, endTime: 1.9, duration: 0.4, velocity: 0.8 },
+      ];
+      const q = quantizeToMeasures(raw, 4.0, { bpm: 120 });
+      detectChordsForMeasures(q.measures);
+      const { tiers } = generateThreeTierArrangements(q);
+      tr.render(tiers.master);
+      const firstSvg = host.querySelector('svg');
+      assert(firstSvg && Number(firstSvg.getAttribute('width')) <= 360, `Expected portrait SVG width <= 360, got ${firstSvg?.getAttribute('width')}`);
+      document.body.removeChild(host);
+
+      const canvas = document.createElement('canvas');
+      canvas.style.width = '320px';
+      canvas.style.height = '80px';
+      document.body.appendChild(canvas);
+      let lastLoop = null;
+      const wv = new WaveformView(canvas, { onLoopChange: (a, b) => { lastLoop = [a, b]; } });
+      wv.setData(new Float32Array(64).fill(0.5), 30.0);
+      wv.setLoopEndpoint('a', 5.0);
+      wv.setLoopEndpoint('b', 12.5);
+      assert(lastLoop && Math.abs(lastLoop[0] - 5.0) < 0.01 && Math.abs(lastLoop[1] - 12.5) < 0.01, `Touch A/B pin mismatch: ${JSON.stringify(lastLoop)}`);
+      document.body.removeChild(canvas);
     });
 
     // Execute all tests
