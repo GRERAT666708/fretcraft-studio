@@ -43,6 +43,15 @@ import { exportMusicXml } from './export/musicxml-exporter.js';
 
 const $ = (id) => document.getElementById(id);
 
+const SVG_ICONS = {
+  play: `<svg class="ico ico-sm ico-fill" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
+  pause: `<svg class="ico ico-sm ico-fill" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+  stop: `<svg class="ico ico-sm ico-fill" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>`,
+  sun: `<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`,
+  moon: `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  music: `<svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+};
+
 const PITCH_RANGE_PRESETS = {
   full: { minMidi: 38, maxMidi: 88, label: 'E2–E6' },
   noBass: { minMidi: 45, maxMidi: 88, label: 'A2–E6' },
@@ -152,7 +161,7 @@ function renderDemoCards() {
         </div>
         <span class="tier-pill sm ${d.badgeClass}">${d.badge}</span>
       </button>
-      <button type="button" class="demo-audition-btn" data-preview-demo="${d.id}" title="立即试听这段吉他原音">▶ 试听</button>
+      <button type="button" class="demo-audition-btn" data-preview-demo="${d.id}" title="立即试听这段吉他原音">${SVG_ICONS.play} 试听</button>
     </div>`
   ).join('');
 
@@ -178,7 +187,7 @@ function renderDemoCards() {
         await playback.previewAudioBuffer(cached.audioBuffer, id);
       } catch (err) {
         console.error(err);
-        btn.textContent = '▶ 试听';
+        btn.innerHTML = `${SVG_ICONS.play} 试听`;
       }
     });
   });
@@ -189,7 +198,7 @@ function updateDemoPreviewButtons(playingId) {
   document.querySelectorAll('.demo-audition-btn').forEach((btn) => {
     const isPlaying = btn.dataset.previewDemo === playingId;
     btn.classList.toggle('is-playing', isPlaying);
-    btn.textContent = isPlaying ? '■ 停止' : '▶ 试听';
+    btn.innerHTML = isPlaying ? `${SVG_ICONS.stop} 停止` : `${SVG_ICONS.play} 试听`;
   });
 }
 
@@ -312,14 +321,16 @@ function renderActiveTierView() {
 function updateTimeReadout(cur) {
   const total = state.audioBuffer ? state.audioBuffer.duration : 0;
   const text = `${formatTime(cur)} / ${formatTime(total)}`;
-  $('timeReadout').textContent = text;
+  const mainReadout = $('timeReadout');
+  if (mainReadout) mainReadout.textContent = text;
   $('stickyTimeReadout').textContent = text;
   const pct = total > 0 ? Math.max(0, Math.min(100, (cur / total) * 100)) : 0;
   $('stickyScrubberFill').style.width = `${pct.toFixed(2)}%`;
 }
 
 function syncPlayModeUI(mode) {
-  $('playModeSelect').value = mode;
+  const sel = $('playModeSelect');
+  if (sel) sel.value = mode;
   playback.setMode(mode);
   $('stickyModeGroup').querySelectorAll('.sticky-pill-btn').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.stickyMode === mode);
@@ -521,6 +532,7 @@ function loadAudioIntoMediaDeck({ audioBuffer, title, isVideo = false, mediaUrl 
 
   $('mediaPanel').classList.remove('hidden');
   $('stickyPlayerBar').classList.remove('hidden');
+  $('toggleImportBtn')?.classList.remove('hidden');
   document.body.classList.add('has-sticky-player');
   $('trackTitleHeading').textContent = `${isVideo ? '视频已分离音轨' : '已加载音频'}：${title}`;
   $('audioMetaInfo').textContent = `时长 ${formatTime(audioBuffer.duration)} · ${audioBuffer.sampleRate} Hz · ${audioBuffer.numberOfChannels === 2 ? '立体声' : '单声道'}`;
@@ -686,6 +698,22 @@ function bindEvents() {
     runTranscriptionPipeline({ range: null });
   });
 
+  // Collapsible Advanced Drawer & Import Panel focus toggle
+  const advBtn = $('advancedToggleBtn');
+  const advDrawer = $('advancedDrawer');
+  advBtn?.addEventListener('click', () => {
+    const isHidden = advDrawer.classList.toggle('hidden');
+    advBtn.setAttribute('aria-expanded', String(!isHidden));
+    advBtn.classList.toggle('is-active', !isHidden);
+  });
+
+  const toggleImportBtn = $('toggleImportBtn');
+  toggleImportBtn?.addEventListener('click', () => {
+    const collapsed = $('importPanel').classList.toggle('hidden');
+    const txt = $('toggleImportText');
+    if (txt) txt.textContent = collapsed ? '展开导入区' : '收起导入区';
+  });
+
   // Tier switcher (main + sticky bottom bar)
   $('tierSegmented').querySelectorAll('.tier-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchActiveTier(btn.dataset.tier));
@@ -694,14 +722,14 @@ function bindEvents() {
     btn.addEventListener('click', () => switchActiveTier(btn.dataset.stickyTier));
   });
 
-  // Playback controls (main transport + sticky bottom bar + waveform quick audition)
+  // Playback controls (sticky frosted bar + waveform quick audition)
   const togglePlayPause = () => {
     if (playback.isPlaying) playback.pause();
     else playback.play();
   };
-  $('playPauseBtn').addEventListener('click', togglePlayPause);
+  $('playPauseBtn')?.addEventListener('click', togglePlayPause);
   $('stickyPlayBtn').addEventListener('click', togglePlayPause);
-  $('stopBtn').addEventListener('click', () => playback.stop());
+  $('stopBtn')?.addEventListener('click', () => playback.stop());
   $('stickyStopBtn').addEventListener('click', () => playback.stop());
 
   $('quickPlayOrigBtn').addEventListener('click', () => {
@@ -714,7 +742,7 @@ function bindEvents() {
     }
   });
 
-  $('playModeSelect').addEventListener('change', (e) => syncPlayModeUI(e.target.value));
+  $('playModeSelect')?.addEventListener('change', (e) => syncPlayModeUI(e.target.value));
   $('stickyModeGroup').querySelectorAll('.sticky-pill-btn').forEach((btn) => {
     btn.addEventListener('click', () => syncPlayModeUI(btn.dataset.stickyMode));
   });
@@ -740,7 +768,7 @@ function bindEvents() {
     const next = tabRenderer.sheetTheme === 'light' ? 'dark' : 'light';
     tabRenderer.setSheetTheme(next);
     const btn = $('sheetThemeBtn');
-    btn.textContent = next === 'light' ? '☀ 纸质亮谱' : '🌙 暗色谱';
+    btn.innerHTML = next === 'light' ? `${SVG_ICONS.sun} 纸质亮谱` : `${SVG_ICONS.moon} 暗色谱`;
     btn.classList.toggle('is-active', next === 'light');
   });
 
@@ -870,9 +898,11 @@ function bootstrap() {
     updateTimeReadout(t);
   };
   playback.onStateChange = (playing) => {
-    $('playPauseBtn').textContent = playing ? '❚❚ 暂停' : '▶ 试听播放';
-    $('stickyPlayBtn').textContent = playing ? '❚❚ 暂停试听' : '▶ 一键试听';
-    $('quickPlayOrigBtn').textContent = playing && playback.mode === 'original' ? '❚❚ 暂停原音' : '▶ 试听原音';
+    const mainBtn = $('playPauseBtn');
+    if (mainBtn) mainBtn.innerHTML = playing ? `${SVG_ICONS.pause} 暂停` : `${SVG_ICONS.play} 试听播放`;
+    $('stickyPlayBtn').innerHTML = playing ? `${SVG_ICONS.pause} 暂停试听` : `${SVG_ICONS.play} 一键试听`;
+    $('quickPlayOrigBtn').innerHTML =
+      playing && playback.mode === 'original' ? `${SVG_ICONS.pause} 暂停原音` : `${SVG_ICONS.play} 试听原音`;
   };
   playback.onPreviewStateChange = (demoId) => {
     updateDemoPreviewButtons(demoId);
@@ -881,7 +911,7 @@ function bootstrap() {
     const badge = $('sampleStatusBadge');
     if (ready && badge) {
       badge.classList.remove('hidden');
-      badge.textContent = `🎸 真实${toneId === 'nylon' ? '尼龙' : toneId === 'electric' ? '电吉他' : '木吉他'}采样已加载`;
+      badge.innerHTML = `${SVG_ICONS.music} 真实${toneId === 'nylon' ? '尼龙' : toneId === 'electric' ? '电吉他' : '木吉他'}采样已加载`;
     }
   };
 

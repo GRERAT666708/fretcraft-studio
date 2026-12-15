@@ -48,7 +48,10 @@ export class FretboardView {
           </div>
           <div class="fretboard-actions">
             <button type="button" class="fb-btn" id="fbLabelToggleBtn" title="切换圆点显示音名或品位数字">显示：音名</button>
-            <button type="button" class="fb-btn" id="fbPinBtn" title="滚动查看下方六线谱时将动态指板吸顶固定">📌 吸顶跟弹</button>
+            <button type="button" class="fb-btn" id="fbPinBtn" title="滚动查看下方六线谱时将动态指板吸顶固定">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+              <span>吸顶跟弹</span>
+            </button>
             <button type="button" class="fb-btn" id="fbCollapseBtn">收起</button>
           </div>
         </div>
@@ -69,7 +72,8 @@ export class FretboardView {
       this.isPinned = !this.isPinned;
       card.classList.toggle('is-pinned', this.isPinned);
       pinBtn.classList.toggle('is-active', this.isPinned);
-      pinBtn.textContent = this.isPinned ? '📌 已吸顶' : '📌 吸顶跟弹';
+      const span = pinBtn.querySelector('span');
+      if (span) span.textContent = this.isPinned ? '已吸顶' : '吸顶跟弹';
     });
 
     collapseBtn.addEventListener('click', () => {

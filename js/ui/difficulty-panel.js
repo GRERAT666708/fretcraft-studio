@@ -67,6 +67,17 @@ export function renderDifficultyDashboard(container, { originalDifficulty, activ
       </div>`
     : '';
 
+  const scorePct = Math.max(0, Math.min(100, cur.overallScore || 0));
+  const ringR = 36;
+  const ringCirc = 2 * Math.PI * ringR;
+  const ringOffset = ringCirc * (1 - scorePct / 100);
+  const ringStroke =
+    cur.tier.id === 'master'
+      ? 'var(--tier-master)'
+      : cur.tier.id === 'intermediate'
+      ? 'var(--tier-intermediate)'
+      : 'var(--tier-beginner)';
+
   container.innerHTML = `
     <div class="diff-grid">
       <div class="diff-summary-card">
@@ -75,9 +86,15 @@ export function renderDifficultyDashboard(container, { originalDifficulty, activ
           <span class="tier-pill ${orig.tier.id}">${orig.tier.label} · ${orig.overallScore}分</span>
         </div>
         <div class="diff-active-score">
-          <div class="score-ring ${cur.tier.id}">
-            <span class="score-num">${cur.overallScore}</span>
-            <span class="score-sub">当前谱难度</span>
+          <div class="score-ring-svg-wrap">
+            <svg class="score-ring-svg" viewBox="0 0 86 86" aria-hidden="true">
+              <circle class="score-ring-track" cx="43" cy="43" r="${ringR}" />
+              <circle class="score-ring-arc" cx="43" cy="43" r="${ringR}" stroke="${ringStroke}" stroke-dasharray="${ringCirc.toFixed(1)}" stroke-dashoffset="${ringOffset.toFixed(1)}" />
+            </svg>
+            <div class="score-ring-center">
+              <span class="score-num">${cur.overallScore}</span>
+              <span class="score-sub">当前难度</span>
+            </div>
           </div>
           <div class="score-meta">
             <div class="score-tier-title">

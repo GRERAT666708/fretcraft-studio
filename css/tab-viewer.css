@@ -18,17 +18,17 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 8px 12px;
+  padding: 9px 13px;
   border-radius: var(--radius-sm);
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: #fff9f2;
+  border: 1px solid rgba(200, 90, 23, 0.28);
   margin-bottom: 10px;
 }
 
 .tab-editor-bar.is-idle {
-  background: var(--bg-input);
+  background: var(--bg-panel-elevated);
   border-color: var(--border-subtle);
-  padding: 6px 12px;
+  padding: 7px 13px;
 }
 
 .editor-idle-hint {
@@ -48,7 +48,7 @@
 .editor-note-badge {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--accent-bright);
+  color: var(--accent);
   font-family: var(--font-mono);
 }
 
@@ -57,16 +57,6 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-.fb-btn.danger {
-  border-color: rgba(244, 63, 94, 0.5);
-  color: #fda4af;
-}
-
-.fb-btn.danger:hover {
-  background: rgba(244, 63, 94, 0.22);
-  color: #fff;
 }
 
 .tab-canvas {
@@ -88,12 +78,12 @@
    PAPER-WHITE SHEET THEME (DEFAULT — Guitar Pro / Songsterr Clarity)
    ========================================================================== */
 .tab-canvas[data-sheet-theme="light"] .tab-system-wrap {
-  background: #fcfbf8;
-  border: 1px solid #d6d3cb;
+  background: #fdfcf9;
+  border: 1px solid rgba(15, 23, 42, 0.09);
   border-radius: var(--radius-md);
-  padding: 12px 10px 8px;
+  padding: 14px 12px 10px;
   overflow-x: auto;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
 }
 
 .tab-canvas[data-sheet-theme="light"] .tab-string-line {
@@ -442,7 +432,7 @@
 }
 
 .tab-legend code {
-  color: #38bdf8;
+  color: #0284c7;
   font-family: var(--font-mono);
   font-weight: 700;
 }

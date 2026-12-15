@@ -1,22 +1,27 @@
 /* ==========================================================================
-   Live Interactive Guitar Fretboard Visualizer & Sticky Bottom Player Bar
+   Boutique Rosewood Guitar Fretboard on Gallery White Card
+   + Frosted-Glass Apple-Style Sticky Bottom Player Bar
    ========================================================================== */
 
 .fretboard-card {
-  background: linear-gradient(180deg, #161d2b 0%, #101520 100%);
-  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  padding: 12px 14px 10px;
-  margin-bottom: 14px;
+  padding: 14px 16px 12px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-xs);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .fretboard-card.is-pinned {
   position: sticky;
-  top: 10px;
+  top: 12px;
   z-index: 40;
-  border-color: rgba(245, 158, 11, 0.55);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(245, 158, 11, 0.2);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border-color: rgba(200, 90, 23, 0.35);
+  box-shadow: var(--shadow-float);
 }
 
 .fretboard-header {
@@ -25,7 +30,7 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .fretboard-title-group {
@@ -38,25 +43,28 @@
 .fretboard-title {
   font-size: 13.5px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .fb-hud-pill {
   font-size: 11.5px;
   font-family: var(--font-mono);
-  padding: 2px 9px;
+  font-weight: 600;
+  padding: 2.5px 9px;
   border-radius: 999px;
-  background: var(--bg-input);
+  background: var(--bg-panel-elevated);
   border: 1px solid var(--border-subtle);
 }
 
 .fb-hud-pill.chord {
-  color: var(--accent-bright);
-  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--accent);
+  background: #fff9f2;
+  border-color: rgba(200, 90, 23, 0.25);
 }
 
 .fb-hud-pill.pos {
-  color: #cbd5e1;
+  color: var(--text-secondary);
 }
 
 .fb-legend-inline {
@@ -70,19 +78,19 @@
 
 .fb-dot-sample {
   display: inline-block;
-  width: 9px;
-  height: 9px;
+  width: 8.5px;
+  height: 8.5px;
   border-radius: 50%;
 }
 
 .fb-dot-sample.active {
-  background: var(--accent);
-  box-shadow: 0 0 6px var(--accent);
+  background: #d97706;
+  box-shadow: 0 0 5px rgba(217, 119, 6, 0.55);
 }
 
 .fb-dot-sample.next {
-  border: 1.5px dashed #38bdf8;
-  background: rgba(56, 189, 248, 0.16);
+  border: 1.5px dashed #0284c7;
+  background: rgba(2, 132, 199, 0.14);
   margin-left: 6px;
 }
 
@@ -93,31 +101,57 @@
 }
 
 .fb-btn {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4.5px 10px;
   border-radius: 7px;
   font-size: 11.5px;
   font-weight: 600;
   border: 1px solid var(--border-strong);
-  background: var(--bg-input);
+  background: #ffffff;
   color: var(--text-secondary);
   cursor: pointer;
+  box-shadow: var(--shadow-xs);
   transition: all 0.15s ease;
 }
 
-.fb-btn:hover {
+.fb-btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.fb-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .fb-btn.is-active {
   background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-bright);
+  border-color: rgba(200, 90, 23, 0.45);
+  color: var(--accent);
+}
+
+.fb-btn.danger {
+  border-color: var(--tier-master-border);
+  color: var(--tier-master);
+  background: var(--tier-master-bg);
+}
+
+.fb-btn.danger:hover:not(:disabled) {
+  background: #be123c;
+  border-color: #be123c;
+  color: #ffffff;
 }
 
 .fretboard-svg-wrap {
   width: 100%;
   overflow-x: auto;
+  border-radius: 10px;
+  background: #f8f7f3;
+  padding: 6px 4px 2px;
+  border: 1px solid var(--border-subtle);
 }
 
 .fb-svg {
@@ -129,31 +163,31 @@
 }
 
 .fb-headstock {
-  fill: #131823;
-  stroke: rgba(148, 163, 184, 0.2);
+  fill: #241b17;
+  stroke: rgba(15, 23, 42, 0.2);
   stroke-width: 1;
 }
 
 .fb-wood-border {
-  stroke: rgba(245, 158, 11, 0.2);
+  stroke: rgba(20, 12, 8, 0.35);
   stroke-width: 1;
 }
 
 .fb-hand-box {
-  stroke: rgba(245, 158, 11, 0.45);
-  stroke-width: 1.2;
+  stroke: rgba(245, 158, 11, 0.7);
+  stroke-width: 1.4;
   stroke-dasharray: 4 3;
   transition: x 0.15s ease, width 0.15s ease, opacity 0.2s ease;
   pointer-events: none;
 }
 
 .fb-inlay {
-  fill: rgba(241, 232, 211, 0.32);
+  fill: rgba(245, 236, 218, 0.45);
   pointer-events: none;
 }
 
 .fb-fret-wire {
-  stroke: rgba(203, 213, 225, 0.46);
+  stroke: rgba(226, 232, 240, 0.56);
   stroke-width: 1.8;
   pointer-events: none;
 }
@@ -166,50 +200,50 @@
 }
 
 .fb-fret-label.is-marked {
-  fill: #cbd5e1;
+  fill: var(--text-primary);
   font-weight: 700;
 }
 
 .fb-string-name {
-  fill: #cbd5e1;
+  fill: #f3e8d8;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
 }
 
 .fb-string {
-  stroke: rgba(226, 232, 240, 0.62);
+  stroke: rgba(241, 245, 249, 0.78);
   pointer-events: none;
   transition: stroke 0.08s ease, filter 0.12s ease;
 }
 
 .fb-string.is-wound {
-  stroke: rgba(217, 179, 130, 0.68);
+  stroke: rgba(224, 187, 138, 0.85);
 }
 
 .fb-string.is-vibrating {
   stroke: #fbbf24 !important;
   filter: drop-shadow(0 0 5px rgba(251, 191, 36, 0.9));
-  animation: fbStringVibrate 0.12s linear infinite alternate;
+  animation: fbStringVibrate 0.11s linear infinite alternate;
 }
 
 @keyframes fbStringVibrate {
   0% {
-    transform: translateY(-0.8px);
+    transform: translateY(-0.75px);
   }
   100% {
-    transform: translateY(0.8px);
+    transform: translateY(0.75px);
   }
 }
 
 .fb-capo-bar {
-  fill: #f59e0b;
+  fill: #d97706;
   stroke: #fef3c7;
   stroke-width: 1;
 }
 
 .fb-capo-text {
-  fill: #fbbf24;
+  fill: #b45309;
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 800;
@@ -221,20 +255,20 @@
 }
 
 .fb-hit:hover {
-  fill: rgba(245, 158, 11, 0.14);
+  fill: rgba(251, 191, 36, 0.18);
 }
 
 .fb-next-ring {
-  fill: rgba(56, 189, 248, 0.12);
+  fill: rgba(56, 189, 248, 0.18);
   stroke: #38bdf8;
-  stroke-width: 1.8;
+  stroke-width: 1.9;
   stroke-dasharray: 3.5 2.5;
   pointer-events: none;
 }
 
 .fb-barre-bar {
-  fill: rgba(244, 63, 94, 0.34);
-  stroke: rgba(251, 113, 133, 0.8);
+  fill: rgba(244, 63, 94, 0.4);
+  stroke: rgba(251, 113, 133, 0.85);
   stroke-width: 1.2;
   pointer-events: none;
 }
@@ -244,16 +278,16 @@
 }
 
 .fb-note-halo {
-  fill: rgba(245, 158, 11, 0.28);
+  fill: rgba(251, 191, 36, 0.34);
   animation: fbPulseHalo 0.45s ease-out infinite alternate;
 }
 
 .fb-active-note.beginner .fb-note-halo {
-  fill: rgba(34, 197, 94, 0.3);
+  fill: rgba(34, 197, 94, 0.36);
 }
 
 .fb-active-note.master .fb-note-halo {
-  fill: rgba(244, 63, 94, 0.3);
+  fill: rgba(244, 63, 94, 0.36);
 }
 
 @keyframes fbPulseHalo {
@@ -267,30 +301,34 @@
 
 .fb-note-core {
   fill: #f59e0b;
-  stroke: #fef3c7;
+  stroke: #ffffff;
   stroke-width: 1.8;
 }
 
 .fb-active-note.beginner .fb-note-core {
-  fill: #22c55e;
-  stroke: #dcfce7;
+  fill: #16a34a;
+  stroke: #ffffff;
 }
 
 .fb-active-note.master .fb-note-core {
-  fill: #f43f5e;
-  stroke: #ffe4e6;
+  fill: #e11d48;
+  stroke: #ffffff;
 }
 
 .fb-active-note.is-open .fb-note-core {
-  fill: #0f172a;
-  stroke-width: 2.6;
+  fill: #14171f;
+  stroke-width: 2.5;
 }
 
 .fb-note-text {
-  fill: #0b0e14;
+  fill: #ffffff;
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 800;
+}
+
+.fb-active-note.intermediate .fb-note-text {
+  fill: #14171f;
 }
 
 .fb-active-note.is-open .fb-note-text {
@@ -298,7 +336,7 @@
 }
 
 .fb-active-tech {
-  fill: #38bdf8;
+  fill: #7dd3fc;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 800;
@@ -307,54 +345,24 @@
 .fretboard-hint {
   font-size: 11px;
   color: var(--text-muted);
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
-/* Demo card quick audition button */
-.demo-card-wrap {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-}
-
-.demo-card-wrap .demo-card {
-  flex: 1 1 auto;
-}
-
-.demo-audition-btn {
-  flex: 0 0 auto;
-  padding: 0 11px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  background: var(--accent-soft);
-  color: var(--accent-bright);
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.15s ease;
-}
-
-.demo-audition-btn:hover,
-.demo-audition-btn.is-playing {
-  background: var(--accent);
-  color: #0b0e14;
-}
-
-/* Sticky Bottom One-Click Audition Bar */
+/* Frosted-Glass Apple-Style Sticky Bottom Player Bar */
 .sticky-player-bar {
   position: fixed;
   left: 50%;
-  bottom: 14px;
+  bottom: 16px;
   transform: translateX(-50%);
-  width: min(1240px, calc(100vw - 24px));
+  width: min(1160px, calc(100vw - 24px));
   z-index: 60;
-  background: rgba(15, 20, 31, 0.94);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(245, 158, 11, 0.42);
-  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  border-radius: 16px;
   padding: 10px 16px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--shadow-float);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -372,7 +380,7 @@
 
 .sticky-center {
   flex: 1 1 200px;
-  min-width: 160px;
+  min-width: 150px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -380,9 +388,9 @@
 
 .sticky-scrubber {
   flex: 1;
-  height: 7px;
+  height: 6.5px;
   border-radius: 999px;
-  background: rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.1);
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -391,22 +399,22 @@
 .sticky-scrubber-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  background: linear-gradient(90deg, #d97706, #c85a17);
   border-radius: 999px;
   pointer-events: none;
 }
 
 .sticky-mini-pills {
   display: inline-flex;
-  background: var(--bg-input);
-  padding: 2px;
-  border-radius: 8px;
+  background: var(--bg-panel-elevated);
+  padding: 3px;
+  border-radius: 9px;
   border: 1px solid var(--border-subtle);
   gap: 2px;
 }
 
 .sticky-pill-btn {
-  padding: 4px 8px;
+  padding: 4.5px 9px;
   font-size: 11.5px;
   font-weight: 600;
   border-radius: 6px;
@@ -414,29 +422,34 @@
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.sticky-pill-btn:hover {
+  color: var(--text-primary);
 }
 
 .sticky-pill-btn.is-active {
-  background: var(--accent);
-  color: #0b0e14;
+  background: #ffffff;
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
 }
 
 .sticky-vol {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  gap: 6px;
   color: var(--text-secondary);
 }
 
 .sticky-vol input[type="range"] {
   width: 68px;
   accent-color: var(--accent);
+  cursor: pointer;
 }
 
-/* Give page extra bottom breathing room so sticky bar doesn't cover footer */
 body.has-sticky-player .app-shell {
-  padding-bottom: 104px;
+  padding-bottom: 108px;
 }
 
 @media print {

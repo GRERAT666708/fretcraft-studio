@@ -222,7 +222,7 @@ export class TabEditor {
         <span class="editor-idle-hint">点击六线谱任意品位数字即可手动微调（同音换弦 / 改品 / 删错音）</span>
         ${
           this.undoStack.length
-            ? `<button type="button" class="fb-btn" id="edUndoBtn">↩ 撤销 (${this.undoStack.length})</button>`
+            ? `<button type="button" class="fb-btn" id="edUndoBtn"><svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg> 撤销 (${this.undoStack.length})</button>`
             : ''
         }
       `;
@@ -260,8 +260,8 @@ export class TabEditor {
             <option value="s" ${note.technique === 's' ? 'selected' : ''}>s 滑音</option>
             <option value="b" ${note.technique === 'b' ? 'selected' : ''}>b 推弦</option>
           </select>
-          <button type="button" class="fb-btn danger" id="edDelete" title="删除此错音 (Delete)">🗑 删除错音</button>
-          ${this.undoStack.length ? `<button type="button" class="fb-btn" id="edUndoBtn">↩ 撤销 (${this.undoStack.length})</button>` : ''}
+          <button type="button" class="fb-btn danger" id="edDelete" title="删除此错音 (Delete)"><svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg> 删除错音</button>
+          ${this.undoStack.length ? `<button type="button" class="fb-btn" id="edUndoBtn"><svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg> 撤销 (${this.undoStack.length})</button>` : ''}
           <button type="button" class="fb-btn" id="edClose">完成</button>
         </div>
       </div>

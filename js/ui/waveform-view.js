@@ -110,12 +110,12 @@ export class WaveformView {
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Studio background
-    ctx.fillStyle = '#0c0f16';
+    // Editorial light gallery canvas background
+    ctx.fillStyle = '#faf9f5';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle center baseline
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    // Subtle hairline center baseline
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, h / 2);
@@ -126,9 +126,9 @@ export class WaveformView {
     if (this.loopStart != null && this.loopEnd != null && this.duration > 0) {
       const x1 = (this.loopStart / this.duration) * w;
       const x2 = (this.loopEnd / this.duration) * w;
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
+      ctx.fillStyle = 'rgba(200, 90, 23, 0.12)';
       ctx.fillRect(x1, 0, x2 - x1, h);
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+      ctx.strokeStyle = 'rgba(200, 90, 23, 0.8)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x1, 0);
@@ -145,24 +145,24 @@ export class WaveformView {
 
       for (let i = 0; i < n; i++) {
         const x = i * barW;
-        const amp = Math.max(0.03, this.peaks[i]);
-        const barH = amp * (h * 0.82);
+        const amp = Math.max(0.035, this.peaks[i]);
+        const barH = amp * (h * 0.8);
         const y = (h - barH) / 2;
-        ctx.fillStyle = x <= playX ? '#f59e0b' : '#3b4a66';
-        ctx.fillRect(x, y, Math.max(1.2, barW - 0.6), barH);
+        ctx.fillStyle = x <= playX ? '#c85a17' : '#cbd5e1';
+        ctx.fillRect(x, y, Math.max(1.3, barW - 0.7), barH);
       }
     } else {
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = '#848d9c';
       ctx.font = '12px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('上传视频或点击上方演示曲目，自动提取并显示音频波形', w / 2, h / 2 + 4);
     }
 
-    // Playhead cursor
+    // Crisp editorial playhead cursor
     if (this.duration > 0) {
       const px = (this.currentTime / this.duration) * w;
-      ctx.strokeStyle = '#fef3c7';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#14171f';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(px, 0);
       ctx.lineTo(px, h);
