@@ -4,7 +4,124 @@
  * MP4/WebM/MOV/M4A/MP3/WAV/FLAC/OGG completely client-side with zero COOP/COEP headers.
  */
 
+import { demuxAndDecodeIsoBmffAudio } from './mov-demuxer.js';
+
 const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv', 'mkv', 'avi']);
+
+/**
+ * Tier-3 Fallback: If browser's <video> element can decode a container/codec that decodeAudioData()
+ * rejected (e.g. ALAC in Safari MOV or exotic containers), capture its audio track via Web Audio.
+ */
+async function extractViaVideoElement(mediaUrl, audioCtx, onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.src = mediaUrl;
+    video.crossOrigin = 'anonymous';
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.muted = false;
+    video.volume = 1.0;
+
+    let settled = false;
+    let processor = null;
+    let sourceNode = null;
+    let silentGain = null;
+    const chunksL = [];
+    const chunksR = [];
+    let totalSamples = 0;
+
+    const cleanup = () => {
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // ignore
+      }
+      try {
+        processor?.disconnect();
+        sourceNode?.disconnect();
+        silentGain?.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+
+    const fail = (msg) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(msg));
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (totalSamples < 512) {
+        reject(new Error('视频未输出有效音频信号'));
+        return;
+      }
+      const sr = audioCtx.sampleRate || 44100;
+      const out = audioCtx.createBuffer(2, totalSamples, sr);
+      const dstL = out.getChannelData(0);
+      const dstR = out.getChannelData(1);
+      let off = 0;
+      for (let i = 0; i < chunksL.length; i++) {
+        dstL.set(chunksL[i], off);
+        dstR.set(chunksR[i], off);
+        off += chunksL[i].length;
+      }
+      resolve(out);
+    };
+
+    const loadTimer = setTimeout(() => fail('视频元数据加载超时'), 8000);
+
+    video.addEventListener('error', () => {
+      clearTimeout(loadTimer);
+      fail('浏览器视频解码器不支持该文件编码');
+    });
+
+    video.addEventListener('loadedmetadata', async () => {
+      clearTimeout(loadTimer);
+      const dur = video.duration;
+      if (!Number.isFinite(dur) || dur <= 0 || dur > 240) {
+        fail('该视频时长过长或无有效音轨');
+        return;
+      }
+
+      try {
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+        sourceNode = audioCtx.createMediaElementSource(video);
+        processor = audioCtx.createScriptProcessor(4096, 2, 2);
+        silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0;
+
+        processor.onaudioprocess = (ev) => {
+          if (settled || video.paused) return;
+          const inL = ev.inputBuffer.getChannelData(0);
+          const inR = ev.inputBuffer.numberOfChannels > 1 ? ev.inputBuffer.getChannelData(1) : inL;
+          chunksL.push(new Float32Array(inL));
+          chunksR.push(new Float32Array(inR));
+          totalSamples += inL.length;
+          const pct = Math.min(96, 55 + (video.currentTime / Math.max(0.1, dur)) * 40);
+          onProgress(pct, `正在通过兼容模式提取视频音轨 (${Math.round((video.currentTime / dur) * 100)}%)...`);
+        };
+
+        sourceNode.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(audioCtx.destination);
+
+        video.addEventListener('ended', finish);
+        // Play at up to 2x if browser allows, else 1x
+        video.playbackRate = 1.0;
+        await video.play();
+      } catch (err) {
+        fail(err?.message || '兼容模式提取失败');
+      }
+    });
+  });
+}
 
 export function isVideoFile(file) {
   if (!file) return false;
@@ -33,16 +150,47 @@ export async function extractAudioFromFile(file, onProgress = () => {}) {
   }
 
   const ctx = new AudioCtx();
-  let audioBuffer;
+  let audioBuffer = null;
+  let lastErr = null;
+
+  // Tier 1: Fast native Web Audio decodeAudioData
   try {
     audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
   } catch (err) {
-    await ctx.close().catch(() => {});
+    lastErr = err;
+  }
+
+  // Tier 2: Pure-JS QuickTime (.mov) / ISO-BMFF (.mp4/.m4v) audio track demuxer (AAC ADTS + QuickTime PCM)
+  if (!audioBuffer) {
+    try {
+      onProgress(58, '正在解封装 QuickTime / MOV 音轨...');
+      const demuxed = await demuxAndDecodeIsoBmffAudio(arrayBuffer, ctx);
+      if (demuxed?.audioBuffer) {
+        audioBuffer = demuxed.audioBuffer;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  // Tier 3: Hidden <video> + Web Audio capture fallback (handles ALAC/exotic codecs playable by browser)
+  if (!audioBuffer && isVideo) {
+    try {
+      onProgress(64, '正在启用兼容模式提取视频音轨...');
+      audioBuffer = await extractViaVideoElement(mediaUrl, ctx, onProgress);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  await ctx.close().catch(() => {});
+
+  if (!audioBuffer) {
+    console.warn('All audio extraction tiers failed:', lastErr);
     throw new Error(
-      `无法解码该文件的音轨（${file.name}）。浏览器原生支持 MP4(H.264/AAC)、WebM、MOV、MP3、WAV、M4A、OGG 等主流格式；如果是 MKV/AVI 或特殊编码，请先转为 MP4 或 WAV 后重试。`
+      `无法解码该文件的音轨（${file.name}）。如果该 MOV 使用了特殊编码（如杜比 AC-3 / HEVC 空间音频 / 无音轨录屏），建议在 Mac「快速查看/QuickTime」导出为仅音频（M4A）或转为 MP4/WAV 后再导入。`
     );
   }
-  await ctx.close().catch(() => {});
 
   onProgress(100, '音轨分离完成');
   return {

@@ -9,7 +9,7 @@
 [![Live Demo](https://img.shields.io/badge/在线体验-GitHub%20Pages-c85a17?style=for-the-badge)](https://grerat666708.github.io/fretcraft-studio/)
 [![Zero Build](https://img.shields.io/badge/架构-零构建纯静态_HTML/ESM-15803d?style=for-the-badge)](#零构建部署到-github-pages)
 [![Local AI](https://img.shields.io/badge/本地_AI-Spotify_Basic_Pitch_TF.js-14171f?style=for-the-badge)](#技术架构)
-[![Unit Tests](https://img.shields.io/badge/自动化测试-19/19_Passing-0284c7?style=for-the-badge)](https://grerat666708.github.io/fretcraft-studio/tests/test.html)
+[![Unit Tests](https://img.shields.io/badge/自动化测试-20/20_Passing-0284c7?style=for-the-badge)](https://grerat666708.github.io/fretcraft-studio/tests/test.html)
 
 **[立即打开在线工具 → https://grerat666708.github.io/fretcraft-studio/](https://grerat666708.github.io/fretcraft-studio/)**
 
@@ -117,7 +117,7 @@ python3 -m http.server 8765
 ```
 
 - 主应用：`http://localhost:8765/`
-- 19 项浏览器自动化单元测试：`http://localhost:8765/tests/test.html`（线上版：[在线运行测试](https://grerat666708.github.io/fretcraft-studio/tests/test.html)）
+- 20 项浏览器自动化单元测试：`http://localhost:8765/tests/test.html`（线上版：[在线运行测试](https://grerat666708.github.io/fretcraft-studio/tests/test.html)）
 
 ## 后续路线图（Roadmap）
 

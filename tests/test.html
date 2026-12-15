@@ -21,7 +21,8 @@
 
   <script src="../vendor/tf.min.js"></script>
   <script type="module">
-    import { resampleToMono, encodeWavBlob, sliceAudioBuffer } from '../js/audio/video-audio-extractor.js';
+    import { resampleToMono, encodeWavBlob, sliceAudioBuffer, extractAudioFromFile } from '../js/audio/video-audio-extractor.js';
+    import { demuxAndDecodeIsoBmffAudio } from '../js/audio/mov-demuxer.js';
     import { preprocessForTranscription } from '../js/audio/preprocessor.js';
     import { generateDemoAudioBuffer } from '../js/audio/demo-generator.js';
     import { loadBasicPitchModel, transcribeWithBasicPitch, cleanGuitarNoteEvents, detectMusicalKey } from '../js/transcription/basic-pitch-engine.js';
@@ -481,6 +482,95 @@
       wv.setLoopEndpoint('b', 12.5);
       assert(lastLoop && Math.abs(lastLoop[0] - 5.0) < 0.01 && Math.abs(lastLoop[1] - 12.5) < 0.01, `Touch A/B pin mismatch: ${JSON.stringify(lastLoop)}`);
       document.body.removeChild(canvas);
+    });
+
+    test('20. Pure-JS QuickTime .mov demuxer extracts audio track when native decodeAudioData rejects MOV', async () => {
+      // Build a minimal real QuickTime .mov binary: ftyp('qt  ') + mdat(sowt 16-bit LE stereo 440Hz) + moov at end
+      function makeBox(type, payloadBytes) {
+        const out = new Uint8Array(8 + payloadBytes.length);
+        const dv = new DataView(out.buffer);
+        dv.setUint32(0, out.length, false);
+        for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+        out.set(payloadBytes, 8);
+        return out;
+      }
+      function concatBytes(...arrs) {
+        const len = arrs.reduce((a, b) => a + b.length, 0);
+        const out = new Uint8Array(len);
+        let off = 0;
+        for (const a of arrs) { out.set(a, off); off += a.length; }
+        return out;
+      }
+
+      const sr = 22050;
+      const frames = 4410; // 0.2s stereo 16-bit LE PCM
+      const pcm = new Uint8Array(frames * 4);
+      const pcmView = new DataView(pcm.buffer);
+      for (let i = 0; i < frames; i++) {
+        const s = Math.round(Math.sin((2 * Math.PI * 440 * i) / sr) * 16000);
+        pcmView.setInt16(i * 4, s, true);
+        pcmView.setInt16(i * 4 + 2, s, true);
+      }
+
+      const ftypPayload = new Uint8Array([0x71, 0x74, 0x20, 0x20, 0, 0, 0, 0, 0x71, 0x74, 0x20, 0x20]); // 'qt  '
+      const ftyp = makeBox('ftyp', ftypPayload);
+      const mdat = makeBox('mdat', pcm);
+      const pcmDataOffset = ftyp.length + 8;
+
+      // hdlr ('soun')
+      const hdlrPay = new Uint8Array(24);
+      hdlrPay.set([0x73, 0x6f, 0x75, 0x6e], 8); // 'soun'
+      const hdlr = makeBox('hdlr', hdlrPay);
+
+      // stsd -> sowt v0 (2ch, 16bit, 22050Hz)
+      const sowtPay = new Uint8Array(28);
+      const sowtDv = new DataView(sowtPay.buffer);
+      sowtDv.setUint16(6, 1, false); // dataRefIdx
+      sowtDv.setUint16(8, 0, false); // version 0
+      sowtDv.setUint16(16, 2, false); // channels
+      sowtDv.setUint16(18, 16, false); // bitsPerSample
+      sowtDv.setUint32(24, sr << 16, false); // 16.16 fixed sampleRate
+      const sowtEntry = makeBox('sowt', sowtPay);
+      const stsdHead = new Uint8Array(8);
+      new DataView(stsdHead.buffer).setUint32(4, 1, false);
+      const stsd = makeBox('stsd', concatBytes(stsdHead, sowtEntry));
+
+      // stsc (1 chunk -> all frames)
+      const stscPay = new Uint8Array(20);
+      const stscDv = new DataView(stscPay.buffer);
+      stscDv.setUint32(4, 1, false);
+      stscDv.setUint32(8, 1, false);
+      stscDv.setUint32(12, frames, false);
+      stscDv.setUint32(16, 1, false);
+      const stsc = makeBox('stsc', stscPay);
+
+      // stsz (fixedSize=4, sampleCount=frames)
+      const stszPay = new Uint8Array(12);
+      const stszDv = new DataView(stszPay.buffer);
+      stszDv.setUint32(4, 4, false);
+      stszDv.setUint32(8, frames, false);
+      const stsz = makeBox('stsz', stszPay);
+
+      // stco (1 chunk offset pointing to mdat payload)
+      const stcoPay = new Uint8Array(12);
+      const stcoDv = new DataView(stcoPay.buffer);
+      stcoDv.setUint32(4, 1, false);
+      stcoDv.setUint32(8, pcmDataOffset, false);
+      const stco = makeBox('stco', stcoPay);
+
+      const stbl = makeBox('stbl', concatBytes(stsd, stsc, stsz, stco));
+      const minf = makeBox('minf', stbl);
+      const mdia = makeBox('mdia', concatBytes(hdlr, minf));
+      const trak = makeBox('trak', mdia);
+      const moov = makeBox('moov', trak);
+      const movBytes = concatBytes(ftyp, mdat, moov);
+
+      const movFile = new File([movBytes], 'iphone_guitar.mov', { type: 'video/quicktime' });
+      const extracted = await extractAudioFromFile(movFile);
+      assert(extracted.isVideo === true, 'MOV should be detected as video');
+      assert(extracted.audioBuffer && extracted.audioBuffer.length === frames, `Expected ${frames} PCM frames, got ${extracted.audioBuffer?.length}`);
+      assert(Math.abs(extracted.audioBuffer.sampleRate - sr) < 10, `Unexpected MOV sampleRate ${extracted.audioBuffer.sampleRate}`);
+      URL.revokeObjectURL(extracted.mediaUrl);
     });
 
     // Execute all tests
